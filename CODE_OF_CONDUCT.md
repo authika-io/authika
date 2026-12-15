@@ -1,0 +1,2 @@
+# Code of conduct
+Treat contributors respectfully. Harassment, discrimination, threats, doxxing and abusive behavior are prohibited. Maintain constructive technical discussions and respect privacy. Report misconduct privately to an organization owner through a private contact channel; a dedicated reporting address is pending. Maintainers may remove harmful content or restrict participation proportionately. Conflicted maintainers should recuse themselves.
