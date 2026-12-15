@@ -1,0 +1,23 @@
+# Local development only; never use these credentials in production.
+services:
+  server:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: authika
+      POSTGRES_USER: authika
+      POSTGRES_PASSWORD: local-dev-only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+volumes:
+  postgres-data:
