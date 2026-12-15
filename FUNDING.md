@@ -1,0 +1,2 @@
+# Funding and sustainability
+No funding is confirmed. Initial targets: EUR 100/month infrastructure, EUR 25,000 development grant proposal, EUR 50,000 indicative security budget subject to quotes. Investigate GitHub Sponsors, Open Collective, NLnet, cloud credits (Scaleway, OVHcloud, Vultr) and OSTIF audit support. Publish aggregate income and expenses once funding starts. Sponsors do not receive access to user data or control over security decisions. Funding links will be activated only after enrollment and eligibility checks. No payment account is configured yet.
