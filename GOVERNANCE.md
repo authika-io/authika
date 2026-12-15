@@ -1,0 +1,2 @@
+# Governance (initial proposal)
+Founder-led maintainership during incubation; publish architectural decisions and use public RFCs for major changes. Maintainers earn responsibility through sustained quality and review. Security-sensitive changes require independent review before merge. Sponsors cannot bypass security or governance. Core is Apache-2.0; future commercial offerings must be clearly separated. No artificial user limits or mandatory telemetry are planned. Changes to governance require public discussion.
