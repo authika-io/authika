@@ -1,0 +1,2 @@
+# Contributing
+Welcome! Start with an issue and agree on scope before substantial changes. Fork, create a focused branch, add tests and documentation, and submit a PR. Explain risks and validation evidence. AI-assisted contributions must meet identical review standards; contributors own their submissions. Never submit secrets, employer code or real identity data. Contributions are under Apache-2.0; only submit material you have rights to contribute. Local bootstrap commands will be documented after M0 implementation. See SECURITY.md for private vulnerability reporting.
