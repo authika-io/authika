@@ -16,21 +16,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
-      - name: Resolve workspace lockfile
-        run: cargo generate-lockfile
-      - name: Export resolved lockfile
-        if: matrix.runner == 'ubuntu-latest'
-        run: |
-          echo '### Cargo.lock bootstrap' >> "$GITHUB_STEP_SUMMARY"
-          echo '```toml' >> "$GITHUB_STEP_SUMMARY"
-          cat Cargo.lock >> "$GITHUB_STEP_SUMMARY"
-          echo "AUTHIKA_LOCKFILE_BEGIN"
-          cat Cargo.lock
-          echo "AUTHIKA_LOCKFILE_END"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - run: docker build -t authika:ci .
       - name: Container smoke test
         run: |
