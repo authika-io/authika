@@ -1,0 +1,29 @@
+name: RustSec dependency audit
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 5 * * *'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned RustSec scanner outside checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 install cargo-audit --version 0.22.2 --locked --registry crates-io
+          cargo +1.100.1 audit --version
+      - name: Audit committed lockfile
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          test -s "$GITHUB_WORKSPACE/Cargo.lock"
+          cargo +1.100.1 audit --file "$GITHUB_WORKSPACE/Cargo.lock"
