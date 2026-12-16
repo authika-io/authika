@@ -1,0 +1,2 @@
+# ADR 0001 — Modular monolith (proposed)
+Choose a single Rust deployable with domain modules and explicit ports. Alternative: independently deployed services, offering independent scaling but adding network failure, distributed transactions and operational burden. Start with iam-core and server; split crates only when ownership or dependency boundaries justify it. HTTP and SQL adapters depend inward on domain contracts. A separate monitoring runner is an exception because it must survive IAM outages. Revisit with measured load or isolation requirements.

@@ -1,0 +1,13 @@
+[package]
+name = "authika-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+iam-core = { path = "../../crates/iam-core" }
+
+[dev-dependencies]
+tower.workspace = true
