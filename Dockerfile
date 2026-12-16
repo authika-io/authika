@@ -1,9 +1,9 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps ./apps
-RUN cargo build --release -p authika-server
+RUN cargo build --locked --release -p authika-server
 
 FROM debian:bookworm-slim
 RUN groupadd --system authika && useradd --system --gid authika authika

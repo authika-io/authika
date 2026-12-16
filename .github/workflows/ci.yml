@@ -17,8 +17,8 @@ jobs:
           persist-credentials: false
       - run: rustup show
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - run: docker build -t authika:ci .
       - name: Container smoke test
         run: |
