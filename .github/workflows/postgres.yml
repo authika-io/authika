@@ -1,0 +1,29 @@
+name: PostgreSQL schema CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Apply migration and test constraints
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name authika-schema-ci -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=authika postgres:17
+          trap 'docker logs authika-schema-ci; docker rm -f authika-schema-ci' EXIT
+          for attempt in $(seq 1 30); do
+            if docker exec authika-schema-ci pg_isready -h 127.0.0.1 -U postgres -d authika; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec authika-schema-ci pg_isready -h 127.0.0.1 -U postgres -d authika
+          docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < migrations/0001_realms.sql
+          docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < tests/postgres/realm_schema.sql
+          test "$(docker exec authika-schema-ci psql -U postgres -d authika -Atc 'SELECT count(*) FROM realms')" = 0
