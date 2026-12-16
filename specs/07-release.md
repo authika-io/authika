@@ -1,0 +1,2 @@
+# Release gates — proposed
+Reproducible locked builds, native AMD64/ARM64 CI, dependency and secret scans, SBOM and signed images. PostgreSQL integration and concurrency tests, OAuth/OIDC interoperability and conformance, backup/restore drills, documented upgrade and rollback. Independent security assessment and remediation required before stable production release. Publish benchmark methodology and measured results, not estimates. No automated merge or deployment without required approvals.
