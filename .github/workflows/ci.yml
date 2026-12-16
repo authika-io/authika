@@ -15,7 +15,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustup show
+      - name: Record toolchain versions
+        run: |
+          rustup show
+          rustc --version --verbose
+          cargo --version --verbose
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
