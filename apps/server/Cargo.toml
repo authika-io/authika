@@ -17,3 +17,7 @@ rand = "0.9"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 url = "2"
+
+[[example]]
+name = "oidc"
+test = true
