@@ -4,5 +4,5 @@
 
 pub const PRODUCT_NAME: &str = "Authika";
 
-pub mod realm;
 pub mod postgres;
+pub mod realm;

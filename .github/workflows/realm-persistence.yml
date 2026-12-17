@@ -28,6 +28,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.100.1 generate-lockfile
+      - name: Record resolved lockfile for review
+        run: cat Cargo.lock
       - run: cargo +1.100.1 fetch --locked
       - run: cargo +1.100.1 tree --locked -e features
       - run: cargo +1.100.1 fmt --all -- --check
