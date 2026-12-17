@@ -40,6 +40,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 2).await.unwrap();
+        assert_eq!(body.as_ref(), b"ok");
     }
 
     #[tokio::test]
