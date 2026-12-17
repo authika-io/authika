@@ -1,0 +1,39 @@
+name: Release binary reproducibility
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compare two uncached builds on the same architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          first=""
+          second=""
+          cleanup() {
+            if [[ -n "$first" ]]; then docker rm "$first" || true; fi
+            if [[ -n "$second" ]]; then docker rm "$second" || true; fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          docker build --no-cache -t authika:repro-first .
+          first=$(docker create authika:repro-first)
+          docker cp "$first:/usr/local/bin/authika-server" "$tmp/first"
+          docker build --no-cache -t authika:repro-second .
+          second=$(docker create authika:repro-second)
+          docker cp "$second:/usr/local/bin/authika-server" "$tmp/second"
+          sha256sum "$tmp/first" "$tmp/second"
+          cmp "$tmp/first" "$tmp/second"
