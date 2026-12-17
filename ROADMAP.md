@@ -12,3 +12,5 @@ All milestones are proposed, not delivery commitments. Security and tests start 
 | M6 | Independent audit, conformance, HA/DR, stable release | Planned |
 
 First demo: create realm/client/user, sign in from Vue or React, validate API access, refresh and logout. No production use until release gates pass.
+
+See [platform RFCs and dependency order](docs/platform-rfcs.md).

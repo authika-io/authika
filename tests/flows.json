@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "transaction": {
+    "realm": "east",
+    "client": "east-web",
+    "operation": "approve-1",
+    "session": 7,
+    "flow": 3,
+    "origin": "https://login.example.test",
+    "expires": 60,
+    "challenge": "challenge-1"
+  },
+  "assertion": {
+    "verified": true,
+    "at": 30,
+    "operation": "approve-1",
+    "session": 7,
+    "origin": "https://login.example.test",
+    "realm": "east",
+    "client": "east-web",
+    "flow": 3,
+    "challenge": "challenge-1"
+  },
+  "cases": [
+    {
+      "patch": {},
+      "expected": "permit_once"
+    },
+    {
+      "patch": {
+        "operation": "approve-2"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "origin": "https://example.test"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "session": 8
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "at": 60
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "verified": false
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "realm": "west"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "client": "another"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "flow": 4
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "challenge": "challenge-2"
+      },
+      "expected": "deny"
+    }
+  ],
+  "delivery": [
+    {
+      "events": [
+        "timeout",
+        "confirmed"
+      ],
+      "sends": 1
+    },
+    {
+      "events": [
+        "transient",
+        "accepted",
+        "duplicate"
+      ],
+      "sends": 2
+    },
+    {
+      "events": [
+        "permanent"
+      ],
+      "sends": 1
+    },
+    {
+      "events": [
+        "transient",
+        "transient",
+        "transient",
+        "transient"
+      ],
+      "sends": 3
+    }
+  ]
+}

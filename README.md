@@ -21,3 +21,5 @@ See [roadmap](ROADMAP.md), [architecture](docs/architecture.md), [contributing](
 
 ## Developer quick start
 With Rust stable and Docker installed, run `docker compose up --build` and check `curl --fail http://127.0.0.1:8080/health/live`. This is a health-only development server, not an IAM deployment. See [development guide](docs/development.md).
+
+For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).

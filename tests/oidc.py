@@ -1,0 +1,103 @@
+"""Run against cargo run --locked --example oidc with PyJWT[crypto]."""
+import base64
+import hashlib
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import jwt
+
+CALLBACK = "http://127.0.0.1:9000/callback"
+ISSUER = "http://127.0.0.1:8081/east"
+
+
+def request(path, form=None, bearer=None, status=200):
+    conn = HTTPConnection("127.0.0.1", 8081, timeout=5)
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    conn.request("GET" if form is None else "POST", path,
+                 None if form is None else urlencode(form), headers)
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    if status is None:
+        return response.status
+    assert response.status == status, (path.split("?")[0], response.status)
+    if status == 303:
+        return urlsplit(response.getheader("Location"))
+    if status == 200:
+        return json.loads(body)
+
+
+def grant():
+    verifier = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(verifier.encode()).digest()
+    params = dict(client_id="east-web", redirect_uri=CALLBACK, scope="openid",
+                  response_type="code", state=secrets.token_urlsafe(), nonce=secrets.token_urlsafe(),
+                  code_challenge_method="S256",
+                  code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="))
+    for override in [dict(redirect_uri=CALLBACK + "/"), dict(code_challenge_method="plain"),
+                     dict(client_id="west-web")]:
+        request("/east/authorize?" + urlencode(params | override), status=400)
+    location = request("/east/authorize?" + urlencode(params), status=303)
+    assert location._replace(query="").geturl() == CALLBACK
+    query = parse_qs(location.query)
+    assert query["state"] == [params["state"]] and query["iss"] == [ISSUER]
+    return dict(client_id="east-web", code=query["code"][0], grant_type="authorization_code",
+                code_verifier=verifier, redirect_uri=CALLBACK), params["nonce"]
+
+
+def refresh(tokens):
+    return dict(client_id="east-web", grant_type="refresh_token",
+                refresh_token=tokens["refresh_token"])
+
+
+def test_flow():
+    metadata = request("/east/.well-known/openid-configuration")
+    assert metadata["issuer"] == ISSUER and metadata["jwks_uri"] == ISSUER + "/keys"
+    bad, _ = grant()
+    request("/east/token", bad | dict(code_verifier="x" * 43), status=400)
+    request("/east/token", bad, status=400)
+    race, _ = grant()
+    with ThreadPoolExecutor(2) as pool:
+        results = pool.map(lambda _: request("/east/token", race, status=None), range(2))
+        assert sorted(results) == [200, 400]
+    form, nonce = grant()
+    request("/west/token", form | dict(client_id="west-web"), status=400)
+    tokens = request("/east/token", form)
+    keys = [jwt.PyJWK.from_dict(request("/" + name + "/keys")["keys"][0]).key
+            for name in ("east", "west")]
+
+    def verify(key, issuer, audience):
+        return jwt.decode(tokens["id_token"], key, algorithms=["RS256"], issuer=issuer,
+                          audience=audience, options={"require": ["exp", "iat", "sub"]})
+
+    claims = verify(keys[0], ISSUER, "east-web")
+    assert claims["nonce"] == nonce and claims["sub"] == "east-alice"
+    for args in [(keys[1], ISSUER, "east-web"), (keys[0], ISSUER, "west-web"),
+                 (keys[0], ISSUER + "x", "east-web")]:
+        try:
+            verify(*args)
+        except jwt.InvalidTokenError:
+            continue
+        raise AssertionError("invalid token accepted")
+    access = tokens["access_token"]
+    assert request("/east/userinfo", bearer=access)["sub"] == claims["sub"]
+    request("/west/userinfo", bearer=access, status=401)
+    request("/west/token", refresh(tokens) | dict(client_id="west-web"), status=400)
+    rotated = request("/east/token", refresh(tokens))
+    request("/east/userinfo", bearer=access, status=401)
+    request("/east/token", refresh(tokens), status=400)
+    request("/east/userinfo", bearer=rotated["access_token"], status=401)
+    fresh = request("/east/token", grant()[0])
+    request("/east/logout", {}, fresh["access_token"], 204)
+    request("/east/token", refresh(fresh), status=400)
+    request("/east/userinfo", bearer=fresh["access_token"], status=401)
+
+
+if __name__ == "__main__":
+    test_flow()
+    print("OIDC demo checks passed")

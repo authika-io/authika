@@ -11,3 +11,13 @@ iam-core = { path = "../../crates/iam-core" }
 
 [dev-dependencies]
 tower.workspace = true
+oxide-auth = "0.6.1"
+jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
+rand = "0.9"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+url = "2"
+
+[[example]]
+name = "oidc"
+test = true

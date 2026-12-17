@@ -25,3 +25,26 @@ Read-only discovery and dry run precede any writes. No real identity data in fix
 
 ## Reconciliation and rollback
 Record source fingerprint, target snapshot version, mapping decisions, counts and redacted diagnostics. Dry run must perform zero target writes. Apply requires explicit approval of the plan digest and revalidation of target state. Reconcile by realm and object type; report missing, extra and conflicting records. Rollback may remove only objects created by the migration and must refuse deletion when subsequent changes or references make it unsafe. Never overwrite existing credentials or keys. JIT migration requires a separate threat model and review.
+
+## Discovery, cutover and just-in-time proof
+
+Use a read-only service account restricted to the approved source realm.
+Page over an allowlist of metadata fields. Reject unknown schema versions,
+interrupted pagination and changing source snapshots. Never request credential
+exports. Index mappings by source issuer, realm ID, object kind and immutable
+source ID. Resolve roles after clients and users. Freeze writes for final delta,
+reconcile counts and exact mapped IDs before switching a canary client.
+On mismatch stop imports, restore routing to the source, revoke target sessions
+and retain the checkpoint ledger for review. Keep source accounts intact.
+
+For JIT, redirect to an allowlisted legacy issuer via code and S256. Bind state,
+nonce, tenant and client to a short-lived single-use transaction. Verify signature,
+issuer, audience, freshness and required assurance before atomically claiming
+the mapped subject. Never link by email or accept a forwarded password. Reject
+conflicts, disabled accounts, stale mappings and weaker MFA. Require fresh
+enrollment before disabling the legacy link. Rollback restores routing only
+after confirming the source still enforces equivalent assurance.
+
+Run `python3 tests/migration.py` for a read-only synthetic mapping exercise.
+It uses ASCII logins and a projected schema. Live discovery and JIT require
+separate review and do not run in this fixture.

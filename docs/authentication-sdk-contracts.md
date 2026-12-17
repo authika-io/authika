@@ -55,3 +55,30 @@ credential theft, tenant leakage, provider compromise and event flooding.
 OIDC library selection, token lifetimes, MFA enrollment/recovery, key rotation and
 tenant authorization require review before implementation. This proposal is not
 evidence of conformance or completed runtime fixtures.
+
+## Interface v1 and trust boundaries
+
+- Browser authorize(client, returnPath) stores a one-use transaction containing
+  the expected issuer, nonce, state and verifier. Permit local return paths
+  only. callback(url) consumes state before exchange, validates issuer and
+  ID token, then returns a session handle. logout(handle) revokes and clears it.
+  The [protocol exercise](../tests/oidc.py) drives the callback and logout.
+- begin(session, operation, version) returns an opaque transaction ID and
+  WebAuthn request options. Bind a random challenge to realm, subject, client,
+  operation digest, approved origin, RP ID, deadline and session generation.
+  Require recent authentication before adding a credential.
+- finish(id, assertion) atomically consumes the challenge. A reviewed WebAuthn
+  library verifies challenge, exact origin, RP ID hash, signature, user handle,
+  presence and verification. Reject expired, substituted or unverified proofs.
+  Treat unexpected counter changes as risk signals for synchronized credentials.
+  Issue one operation-bound permit and rotate the session on success. Never
+  downgrade to SMS on cancellation. Recovery requires separate approval.
+- deliver(intent, template, destinationRef) maps ambiguous timeouts to unknown.
+  Reconcile by intent with the provider before retry. Cap attempts at three
+  within expiry and scope deduplication to realm and intent. Provider failure
+  cannot change authentication success.
+
+[Machine-readable vectors](../tests/flows.json) specify expected adapter outcomes.
+They model decisions after cryptographic verification and do not test hardware.
+
+Run `python3 tests/flows.py` to check the vectors against the v1 reference decisions.

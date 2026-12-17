@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-only
           POSTGRES_DB: authika
@@ -27,7 +27,6 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - run: cargo +1.100.1 generate-lockfile
       - run: cargo +1.100.1 fetch --locked
       - run: cargo +1.100.1 tree --locked -e features
       - run: cargo +1.100.1 fmt --all -- --check

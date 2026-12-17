@@ -1,0 +1,25 @@
+# Synthetic OIDC exercise (#6)
+
+Run `cargo run --locked --example oidc` with OpenSSL on PATH and CMake
+available for the AWS-LC build. In another terminal with PyJWT[crypto] available,
+run `python3 tests/oidc.py` without optimization. Requires free loopback port
+8081. The test intercepts the callback before making any request to port 9000.
+
+Each of /east and /west has a distinct in-memory signing key, public client
+(east-web or west-web), simulated user (east-alice or west-alice) and session
+store. Discover at http://127.0.0.1:8081/east/.well-known/openid-configuration.
+Register only http://127.0.0.1:9000/callback. Use openid, state, nonce and S256.
+The client must check state, issuer, signature, audience, expiry and nonce.
+Use the opaque bearer at /east/userinfo and POST /east/logout. Logout revokes
+the session, including refresh. Offline ID tokens remain valid until expiry.
+
+The example automatically selects a fictional user. Anyone with local access
+can obtain a demo identity. Never proxy this HTTP endpoint or attach real data.
+All state disappears on restart. A failed verifier consumes its code. Concurrent
+refresh retries revoke the family. Session limits are 10 minutes idle, 30 minutes
+absolute and 100 rotations. Bounded stores can deny service when full.
+
+Review oxide-auth S256 verification, jsonwebtoken RS256 with AWS-LC,
+realm selection and token lifetimes before merge. This tests a subset of
+OIDC. Persistent user and client administration, interactive authentication,
+consent, operational key rotation, abuse controls and conformance remain open.
