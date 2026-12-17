@@ -26,6 +26,8 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting; do not discl
 
 ## First contribution
 
+Ask setup questions and share proposals in [GitHub Discussions](https://github.com/authika-io/authika/discussions).
+
 Choose [an open issue](https://github.com/authika-io/authika/issues) and comment
 with a small acceptance case you can reproduce. For example, add a synthetic
 migration collision fixture or exercise the quick start on ARM64. Include your
@@ -38,10 +40,10 @@ Keep security concerns out of public threads.
 - Record dated name and trademark searches in intended markets, brand asset
   provenance and written employer/IP clearances privately. Escalate conflicts
   to counsel before promoting the name.
-- Enable private reporting under repository security settings. Use a separate
+- Use a separate
   non-maintainer account for a harmless test report and confirm private receipt
-  and reply before updating SECURITY.md.
-- Enable Discussions, assign moderators and verify a non-member can post and
+  and reply before promising response times.
+- Assign Discussion moderators and verify a non-member can post and
   receive a reply. Then publish this invitation in Introductions.
 
 > Help test Authika's first development build. We need Rust reviewers, ARM64
