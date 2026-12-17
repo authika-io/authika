@@ -340,3 +340,43 @@ async fn main() {
         .await
         .unwrap();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_deadlines_invalidate_codes_and_sessions() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10);
+        let mut store = Store::default();
+        for (id, until) in [("expired", now), ("valid", later)] {
+            store.codes.insert(
+                id.into(),
+                Code {
+                    challenge: random(),
+                    nonce: random(),
+                    until,
+                },
+            );
+        }
+        for (until, idle) in [(now, later), (later, now), (later, later)] {
+            store.sessions.push(Session {
+                access: random(),
+                refresh: random(),
+                used: HashSet::new(),
+                until,
+                idle,
+                access_exp: later,
+            });
+        }
+        store.prune(now);
+        assert_eq!(store.codes.len(), 1);
+        assert!(store.codes.contains_key("valid"));
+        assert_eq!(store.sessions.len(), 1);
+        assert_eq!(store.sessions[0].idle, later);
+        assert_eq!(store.sessions[0].until, later);
+        store.prune(later);
+        assert!(store.codes.is_empty() && store.sessions.is_empty());
+    }
+}
