@@ -65,6 +65,12 @@ def test_flow():
     with ThreadPoolExecutor(2) as pool:
         results = pool.map(lambda _: request("/east/token", race, status=None), range(2))
         assert sorted(results) == [200, 400]
+    replay, _ = grant()
+    original = request("/east/token", replay)
+    successor = request("/east/token", refresh(original))
+    request("/east/token", replay, status=400)
+    request("/east/userinfo", bearer=successor["access_token"], status=401)
+    request("/east/token", refresh(successor), status=400)
     form, nonce = grant()
     request("/west/token", form | dict(client_id="west-web"), status=400)
     tokens = request("/east/token", form)

@@ -23,3 +23,22 @@ Review oxide-auth S256 verification, jsonwebtoken RS256 with AWS-LC,
 realm selection and token lifetimes before merge. This tests a subset of
 OIDC. Persistent user and client administration, interactive authentication,
 consent, operational key rotation, abuse controls and conformance remain open.
+
+## Local account lifecycle
+
+For trusted local use, start `cargo run --locked --example oidc -- --console`.
+Type one command per line in the server terminal. For example, try
+`disable east east-alice`, then `enable east east-alice`. Substitute
+`east-web` to change the client, or use `disable west west-web` to
+exercise the other realm. Keep standard input under operator control.
+The HTTP API has no administrative endpoints.
+
+Each fixture contains one user and one client. Disabling either immediately
+clears that realm's pending codes and sessions under the same lock used for
+exchange. Enabling one principal leaves any other disabled principal blocked.
+After reactivation, start a new flow. Replaying a redeemed code also revokes
+its session, even after refresh. A leaked code can therefore interrupt a
+demo session. Never log codes or bearer credentials.
+
+Run `cargo test --locked --example oidc` to check realm isolation, revocation
+and expiration. The Python client additionally checks code replay after rotation.
