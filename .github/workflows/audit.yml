@@ -27,3 +27,26 @@ jobs:
           set -euo pipefail
           test -s "$GITHUB_WORKSPACE/Cargo.lock"
           cargo +1.100.1 audit --file "$GITHUB_WORKSPACE/Cargo.lock"
+      - name: Verify scanner rejects a known vulnerable fixture
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          trap 'rm -rf "$fixture"' EXIT
+          cat > "$fixture/Cargo.lock" <<'LOCK'
+          version = 3
+
+          [[package]]
+          name = "time"
+          version = "0.1.44"
+          source = "registry+https://github.com/rust-lang/crates.io-index"
+          LOCK
+          # Never install or execute this dependency. Audit metadata only.
+          set +e
+          cargo +1.100.1 audit --file "$fixture/Cargo.lock" > "$fixture/audit.log" 2>&1
+          status=$?
+          set -e
+          cat "$fixture/audit.log"
+          test "$status" -ne 0
+          grep -F 'RUSTSEC-2020-0071' "$fixture/audit.log"
