@@ -14,8 +14,19 @@ owner, reviewer and restricted evidence location for each row.
 | Artifacts | Release lead follows [signing plan](../release-signing.md) and validates both native architectures from a clean environment. | Matching rebuilds, scans, signed digests, provenance and documented verification. |
 
 Run `bash tests/postgres/recovery.sh` with Docker for a disposable schema drill.
-It compares two synthetic rows and reruns integrity checks. It does not measure
-production recovery objectives, exercise encryption or simulate regional loss.
+The pinned PostgreSQL 17 container has no external network or host database.
+Capture the image digest, commit and complete run output. Require both outcomes.
+
+1. A backup missing its final 32 bytes still has a readable catalog. Restoring
+   it in one transaction must fail at end of file, leave no realm table in the
+   target and preserve both source rows. An unrelated error fails the drill.
+2. Retry the intact backup in the same target. Compare IDs, slugs, active and
+   disabled states and versions with the original snapshot. Rerun constraint
+   checks, then verify both databases still match the snapshot.
+
+Elapsed seconds cover the successful retry and verification only. The drill
+uses two databases in one cluster. Production recovery objectives, encryption,
+point-in-time recovery and regional failover need separate evidence.
 
 ## Remediation and approval
 

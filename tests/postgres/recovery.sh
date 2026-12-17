@@ -26,10 +26,34 @@ snapshot() {
 expected=$(snapshot original)
 test "$(echo "$expected" | wc -l)" = 2
 docker exec "$id" pg_dump -U postgres -Fc -f /tmp/fixture.dump original
-start=$SECONDS
 sql -c 'CREATE DATABASE restored'
-docker exec "$id" pg_restore -U postgres -e -d restored /tmp/fixture.dump
+restore_archive() {
+    docker exec -e LC_ALL=C "$id" pg_restore -U postgres --single-transaction -d restored "$1"
+}
+
+# Leave the archive catalog intact so failure occurs while loading table data.
+docker exec "$id" sh -ec '
+    size=$(wc -c < /tmp/fixture.dump)
+    head -c "$((size - 32))" /tmp/fixture.dump > /tmp/interrupted.dump
+    pg_restore --list /tmp/interrupted.dump >/dev/null
+'
+if failure=$(restore_archive /tmp/interrupted.dump 2>&1); then
+    echo "Truncated backup unexpectedly restored" >&2
+    exit 1
+fi
+if ! grep -Fq 'could not read from input file: end of file' <<<"$failure"; then
+    echo "Unexpected restore failure: $failure" >&2
+    exit 1
+fi
+test "$(sql -d restored -Atc "SELECT to_regclass('public.realms') IS NULL")" = t
+test "$(snapshot original)" = "$expected"
+echo "Truncated backup rejected, target rolled back and source unchanged"
+
+# Recover into the same target to catch any partial state from the failed run.
+start=$SECONDS
+restore_archive /tmp/fixture.dump
 test "$(snapshot restored)" = "$expected"
 sql -d restored < tests/postgres/realm_schema.sql
 test "$(snapshot restored)" = "$expected"
-echo "Two synthetic realms recovered and constraints checked in $((SECONDS-start)) seconds"
+test "$(snapshot original)" = "$expected"
+echo "Recovered two synthetic realms and checked constraints (elapsed seconds = $((SECONDS-start)))"
