@@ -26,7 +26,10 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting; do not discl
 
 ## First contribution
 
-Ask setup questions and share proposals in [GitHub Discussions](https://github.com/authika-io/authika/discussions).
+Ask setup questions in [Q&A](https://github.com/authika-io/authika/discussions/categories/q-a)
+or propose a feature in [Ideas](https://github.com/authika-io/authika/discussions/categories/ideas).
+For a suspected vulnerability, [submit a private report](https://github.com/authika-io/authika/security/advisories/new)
+while signed in. Omit credentials and personal information.
 
 Choose [an open issue](https://github.com/authika-io/authika/issues) and comment
 with a small acceptance case you can reproduce. For example, add a synthetic
@@ -40,11 +43,13 @@ Keep security concerns out of public threads.
 - Record dated name and trademark searches in intended markets, brand asset
   provenance and written employer/IP clearances privately. Escalate conflicts
   to counsel before promoting the name.
-- Use a separate
-  non-maintainer account for a harmless test report and confirm private receipt
-  and reply before promising response times.
-- Assign Discussion moderators and verify a non-member can post and
-  receive a reply. Then publish this invitation in Introductions.
+- Coordinate a harmless test with a non-maintainer. Verify that a security
+  maintainer receives the private report, a reply reaches the reporter and
+  the test stays private. Record only the date and outcome in [#4](https://github.com/authika-io/authika/issues/4).
+- Assign moderators, then verify that a non-member can post and receive a
+  reply in [General](https://github.com/authika-io/authika/discussions/categories/general).
+  Post the invitation there and link the public thread from #4. Track first
+  contributions separately from expressions of interest.
 
 > Help test Authika's first development build. We need Rust reviewers, ARM64
 > testers and people familiar with Keycloak exports. Pick a roadmap issue,
