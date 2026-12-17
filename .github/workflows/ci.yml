@@ -25,6 +25,7 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --examples
       - run: python3 tests/migration.py
+      - run: python3 tests/flows.py
       - run: docker build -t authika:ci .
       - name: Container smoke test
         run: |

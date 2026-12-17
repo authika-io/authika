@@ -80,3 +80,5 @@ evidence of conformance or completed runtime fixtures.
 
 [Machine-readable vectors](../tests/flows.json) specify expected adapter outcomes.
 They model decisions after cryptographic verification and do not test hardware.
+
+Run `python3 tests/flows.py` to check the vectors against the v1 reference decisions.
