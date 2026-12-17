@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Domain boundary. Identity and tenant models will be added after ADR review.
+//! Domain and internal persistence boundary.
 
 pub const PRODUCT_NAME: &str = "Authika";
 
 pub mod realm;
+pub mod postgres;

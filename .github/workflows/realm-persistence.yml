@@ -1,0 +1,35 @@
+name: Realm persistence dependency validation
+on:
+  push:
+    branches:
+      - feature/m1-realm-persistence
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: authika
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d authika"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo +1.100.1 generate-lockfile
+      - run: cargo +1.100.1 fetch --locked
+      - run: cargo +1.100.1 tree --locked -e features
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +1.100.1 test --locked --workspace
