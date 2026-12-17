@@ -15,7 +15,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name authika-schema-ci -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=authika postgres:17
+          docker run -d --name authika-schema-ci -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=authika postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
           trap 'docker logs authika-schema-ci; docker rm -f authika-schema-ci' EXIT
           for attempt in $(seq 1 30); do
             if docker exec authika-schema-ci pg_isready -h 127.0.0.1 -U postgres -d authika; then
@@ -27,3 +27,5 @@ jobs:
           docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < migrations/0001_realms.sql
           docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < tests/postgres/realm_schema.sql
           test "$(docker exec authika-schema-ci psql -U postgres -d authika -Atc 'SELECT count(*) FROM realms')" = 0
+      - name: Restore synthetic active and disabled realms
+        run: bash tests/postgres/recovery.sh

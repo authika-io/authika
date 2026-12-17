@@ -23,6 +23,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --examples
+      - run: python3 tests/migration.py
       - run: docker build -t authika:ci .
       - name: Container smoke test
         run: |
