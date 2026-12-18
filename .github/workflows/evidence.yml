@@ -22,3 +22,16 @@ jobs:
           path: ${{ runner.temp }}/provenance.json
           retention-days: 7
           if-no-files-found: error
+      - run: rustup component add llvm-tools-preview
+      - run: bash tools/coverage.sh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage-summary-${{ github.run_attempt }}
+          path: |
+            target/coverage/run.*/compiler.txt
+            target/coverage/run.*/summary.txt
+          retention-days: 7
+          if-no-files-found: error
