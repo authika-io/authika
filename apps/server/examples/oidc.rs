@@ -41,6 +41,7 @@ struct Realm {
     client: String,
     user: String,
     key: EncodingKey,
+    kid: String,
     store: Mutex<Store>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,7 +129,7 @@ async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
 }
 async fn keys(State(r): State<Tenant>) -> Json<JwkSet> {
     let mut jwk = Jwk::from_encoding_key(&r.key, Algorithm::RS256).unwrap();
-    jwk.common.key_id = Some(r.client.clone());
+    jwk.common.key_id = Some(r.kid.clone());
     Json(JwkSet { keys: vec![jwk] })
 }
 #[derive(Deserialize)]
@@ -248,7 +249,7 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
                 return Err(error("temporarily_unavailable"));
             }
             let mut header = Header::new(Algorithm::RS256);
-            header.kid = Some(r.client.clone());
+            header.kid = Some(r.kid.clone());
             let iat = jsonwebtoken::get_current_timestamp();
             tokens.id_token = Some(
                 encode(
@@ -300,6 +301,9 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
     Ok(Json(tokens))
 }
 fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<(), StatusCode> {
+    if h.get_all("authorization").iter().count() != 1 {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let value = h
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -350,6 +354,7 @@ fn fixture(name: &str) -> Tenant {
         client: format!("{name}-web"),
         user: format!("{name}-alice"),
         key,
+        kid: random(),
         store: Mutex::default(),
     })
 }
@@ -467,6 +472,12 @@ mod tests {
                 format!("Bearer {}", tokens.access_token).parse().unwrap(),
             );
             assert!(access(&east, headers.clone(), false).is_ok());
+            let mut duplicate = headers.clone();
+            duplicate.append("authorization", "Bearer other".parse().unwrap());
+            assert_eq!(
+                access(&east, duplicate, false),
+                Err(StatusCode::UNAUTHORIZED)
+            );
             let pending = start(&east).await.unwrap();
             operate(&format!("disable east {id}"), &east, &west).unwrap();
             assert!(start(&east).await.is_err());
