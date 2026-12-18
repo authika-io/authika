@@ -29,7 +29,7 @@ retry only idempotent operations or requests with supported idempotency keys.
 
 ## Notification provider contract
 Provider adapter accepts a typed template, destination and idempotency key.
-Return accepted, transient failure or permanent failure. Store only redacted
+Return accepted, transient failure, permanent failure or unknown delivery. Store only redacted
 delivery metadata. Transactional outbox is written atomically with the event.
 Deduplicate new-device login notifications and bound retries; never send passwords,
 tokens or raw device fingerprints. Provider credentials remain server-side.
@@ -82,3 +82,20 @@ evidence of conformance or completed runtime fixtures.
 They model decisions after cryptographic verification and do not test hardware.
 
 Run `python3 tests/flows.py` to check the vectors against the v1 reference decisions.
+
+### Fixture semantics
+
+The server supplies trusted realm context and time. Each case starts with a
+fresh transaction and a simulated verifier result. The first claim in the
+correct realm consumes the pending transaction even when the proof fails.
+A wrong realm or unknown ID cannot consume another transaction. Concurrent
+claims yield at most one permit. The in-memory lock models atomic consumption
+within one process. Production adapters need a conditional database write
+and fresh, unpredictable transaction IDs. Human security review is required
+before deploying any authentication adapter.
+
+Delivery events advance the test clock by one tick each, starting at zero.
+Only a send consumes an attempt. A timeout blocks sends until reconciliation
+confirms acceptance or establishes non-delivery. Reconciliation never resets
+the attempt budget. No new send may start at or beyond expiry. The fixture
+models one intent at a time and makes no live provider calls.

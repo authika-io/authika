@@ -43,8 +43,15 @@ struct Realm {
     key: EncodingKey,
     store: Mutex<Store>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Principal {
+    User,
+    Client,
+}
+
 #[derive(Default)]
 struct Store {
+    disabled: HashSet<Principal>,
     codes: HashMap<String, Code>,
     sessions: Vec<Session>,
 }
@@ -54,6 +61,7 @@ struct Code {
     until: Instant,
 }
 struct Session {
+    issued_from: String,
     access: String,
     refresh: String,
     used: HashSet<String>,
@@ -62,6 +70,27 @@ struct Session {
     access_exp: Instant,
 }
 impl Store {
+    // Each demo realm has exactly one user and one client. All grants
+    // depend on both. Serialize changes with issuance and refresh.
+    fn set_enabled(&mut self, principal: Principal, enabled: bool) {
+        if enabled {
+            self.disabled.remove(&principal);
+        } else {
+            self.disabled.insert(principal);
+            self.codes.clear();
+            self.sessions.clear();
+        }
+    }
+
+    fn consume_code(&mut self, id: &str) -> Option<Code> {
+        if let Some(code) = self.codes.remove(id) {
+            return Some(code);
+        }
+        // RFC 6749 section 4.1.2: revoke the grant on code reuse.
+        self.sessions.retain(|session| session.issued_from != id);
+        None
+    }
+
     fn prune(&mut self, now: Instant) {
         self.codes.retain(|_, c| c.until > now);
         self.sessions.retain(|s| s.until > now && s.idle > now);
@@ -127,6 +156,9 @@ async fn authorize(State(r): State<Tenant>, Query(q): Query<Request>) -> Result<
         return Err(error("invalid_request"));
     }
     let mut store = r.store.lock().unwrap();
+    if !store.disabled.is_empty() {
+        return Err(error("access_denied"));
+    }
     let now = Instant::now();
     store.prune(now);
     if store.codes.len() >= 256 {
@@ -183,6 +215,9 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
     let now = Instant::now();
     store.prune(now);
     let invalid = || error("invalid_grant");
+    if !store.disabled.is_empty() {
+        return Err(invalid());
+    }
     let mut tokens = Tokens {
         access_token: random(),
         refresh_token: random(),
@@ -192,10 +227,8 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
     };
     match q.grant_type.as_str() {
         "authorization_code" => {
-            let code = store
-                .codes
-                .remove(&q.code.ok_or_else(invalid)?)
-                .ok_or_else(invalid)?;
+            let id = q.code.ok_or_else(invalid)?;
+            let code = store.consume_code(&id).ok_or_else(invalid)?;
             let v = q.code_verifier.ok_or_else(invalid)?;
             if q.redirect_uri.as_deref() != Some(CALLBACK)
                 || !(43..=128).contains(&v.len())
@@ -233,6 +266,7 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
                 .map_err(|_| error("server_error"))?,
             );
             store.sessions.push(Session {
+                issued_from: id,
                 access: tokens.access_token.clone(),
                 refresh: tokens.refresh_token.clone(),
                 used: HashSet::new(),
@@ -274,6 +308,9 @@ fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<(), StatusCode> {
     let mut store = r.store.lock().unwrap();
     let now = Instant::now();
     store.prune(now);
+    if !store.disabled.is_empty() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let i = store
         .sessions
         .iter()
@@ -295,7 +332,7 @@ async fn logout(State(r): State<Tenant>, h: HeaderMap) -> Result<StatusCode, Sta
     access(&r, h, true)?;
     Ok(StatusCode::NO_CONTENT)
 }
-fn fixture(name: &str) -> Router {
+fn fixture(name: &str) -> Tenant {
     let output = Command::new("openssl")
         .args([
             "genpkey",
@@ -308,13 +345,16 @@ fn fixture(name: &str) -> Router {
         .expect("OpenSSL required");
     assert!(output.status.success());
     let key = EncodingKey::from_rsa_pem(&output.stdout).unwrap();
-    let realm = Realm {
+    Arc::new(Realm {
         issuer: format!("http://{HOST}/{name}"),
         client: format!("{name}-web"),
         user: format!("{name}-alice"),
         key,
         store: Mutex::default(),
-    };
+    })
+}
+
+fn routes(realm: Tenant) -> Router {
     Router::new()
         .route("/.well-known/openid-configuration", get(discover))
         .route("/keys", get(keys))
@@ -322,13 +362,40 @@ fn fixture(name: &str) -> Router {
         .route("/token", post(token))
         .route("/userinfo", get(userinfo))
         .route("/logout", post(logout))
-        .with_state(Arc::new(realm))
+        .with_state(realm)
 }
+// Optional local control plane. No HTTP request can change fixture state.
+fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
+    let mut args = line.split_whitespace();
+    let enabled = match args.next() {
+        Some("enable") => true,
+        Some("disable") => false,
+        _ => return Err(()),
+    };
+    let realm = match args.next() {
+        Some("east") => east,
+        Some("west") => west,
+        _ => return Err(()),
+    };
+    let principal = match args.next() {
+        Some(id) if id == realm.user => Principal::User,
+        Some(id) if id == realm.client => Principal::Client,
+        _ => return Err(()),
+    };
+    if args.next().is_some() {
+        return Err(());
+    }
+    realm.store.lock().unwrap().set_enabled(principal, enabled);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
+    let east = fixture("east");
+    let west = fixture("west");
     let app = Router::new()
-        .nest("/east", fixture("east"))
-        .nest("/west", fixture("west"))
+        .nest("/east", routes(east.clone()))
+        .nest("/west", routes(west.clone()))
         .layer(axum::middleware::map_response(
             |mut res: Response| async move {
                 res.headers_mut()
@@ -336,14 +403,97 @@ async fn main() {
                 res
             },
         ));
-    axum::serve(tokio::net::TcpListener::bind(HOST).await.unwrap(), app)
-        .await
-        .unwrap();
+    let listener = tokio::net::TcpListener::bind(HOST).await.unwrap();
+    if std::env::args().nth(1).as_deref() == Some("--console") {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                match operate(&line, &east, &west) {
+                    Ok(()) => eprintln!("Applied"),
+                    Err(()) => eprintln!("Expected: enable|disable REALM USER_ID|CLIENT_ID"),
+                }
+            }
+        });
+    }
+    axum::serve(listener, app).await.unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn start(tenant: &Tenant) -> Result<String, Error> {
+        // RFC 7636 Appendix B vector
+        let request = Request {
+            client_id: tenant.client.clone(),
+            redirect_uri: CALLBACK.into(),
+            response_type: "code".into(),
+            scope: "openid".into(),
+            state: random(),
+            nonce: random(),
+            code_challenge_method: "S256".into(),
+            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+        };
+        let _redirect = authorize(State(tenant.clone()), Query(request)).await?;
+        let store = tenant.store.lock().unwrap();
+        assert_eq!(store.codes.len(), 1);
+        Ok(store.codes.keys().next().unwrap().clone())
+    }
+
+    fn exchange(tenant: &Tenant, code: String) -> Form<Exchange> {
+        Form(Exchange {
+            client_id: tenant.client.clone(),
+            grant_type: "authorization_code".into(),
+            code: Some(code),
+            redirect_uri: Some(CALLBACK.into()),
+            code_verifier: Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into()),
+            refresh_token: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn disabling_either_principal_revokes_only_that_realms_grants() {
+        let east = fixture("east");
+        let west = fixture("west");
+        let pending_west = start(&west).await.unwrap();
+        assert!(operate("disable east west-alice", &east, &west).is_err());
+        assert!(operate("disable west east-web", &east, &west).is_err());
+        for id in ["east-alice", "east-web"] {
+            let state = State(east.clone());
+            let code = start(&east).await.unwrap();
+            let Json(tokens) = token(state.clone(), exchange(&east, code)).await.unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "authorization",
+                format!("Bearer {}", tokens.access_token).parse().unwrap(),
+            );
+            assert!(access(&east, headers.clone(), false).is_ok());
+            let pending = start(&east).await.unwrap();
+            operate(&format!("disable east {id}"), &east, &west).unwrap();
+            assert!(start(&east).await.is_err());
+            assert!(access(&east, headers.clone(), false).is_err());
+            operate(&format!("enable east {id}"), &east, &west).unwrap();
+            assert!(access(&east, headers, false).is_err());
+            assert!(token(state.clone(), exchange(&east, pending))
+                .await
+                .is_err());
+            let refresh = Form(Exchange {
+                client_id: east.client.clone(),
+                grant_type: "refresh_token".into(),
+                code: None,
+                redirect_uri: None,
+                code_verifier: None,
+                refresh_token: Some(tokens.refresh_token),
+            });
+            assert!(token(state, refresh).await.is_err());
+        }
+        operate("disable east east-web", &east, &west).unwrap();
+        operate("disable east east-alice", &east, &west).unwrap();
+        operate("enable east east-web", &east, &west).unwrap();
+        assert!(start(&east).await.is_err());
+        assert!(token(State(west.clone()), exchange(&west, pending_west))
+            .await
+            .is_ok());
+    }
 
     #[test]
     fn exact_deadlines_invalidate_codes_and_sessions() {
@@ -362,6 +512,7 @@ mod tests {
         }
         for (until, idle) in [(now, later), (later, now), (later, later)] {
             store.sessions.push(Session {
+                issued_from: random(),
                 access: random(),
                 refresh: random(),
                 used: HashSet::new(),

@@ -5,7 +5,12 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "authika", "-d", "authika"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     environment:
       POSTGRES_DB: authika
       POSTGRES_USER: authika
@@ -15,7 +20,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
   mailpit:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
     ports:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"

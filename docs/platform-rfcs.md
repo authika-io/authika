@@ -1,20 +1,42 @@
 # Platform RFCs for review (#9)
 
-Each row proposes a separate deliverable. The prerequisites determine build
-order. M1 must first supply trusted tenant context, authorization and sessions.
-M2 supplies hosted authentication and provider contracts.
+These proposals cover the [extension specification](../specs/06-platform-extensions.md).
+Each can be reviewed and declined independently. Start a dependent integration
+only when the listed interface and its isolation checks are available.
 
-| RFC | Requires | First interface and limits | Rejection or failure test |
+## Dependency order
+
+| Start when | RFC | First deliverable | Outside this change |
 |---|---|---|---|
-| A • Organizations | M1 | Membership keyed by realm, organization and user. Scoped administrators invite and revoke. No nested groups. | An admin of A cannot list B or grant realm roles. |
-| B • Branding | A, M2 | Publish versioned palette and logo references. Verify domain control before activation. Keep issuer fixed. No scripts or raw HTML. | Reject executable SVG, unverified host and issuer change. |
-| C • Analytics | M1 outbox | Consume event ID, realm, type and day into deduplicated daily counters. Expire input after 30 days. Keep audit storage separate. | Replayed events count once. Reject identifiers and free text. |
-| D • Monitoring | M0 health endpoint | External runner polls approved HTTPS origins and publishes coarse status after three failures. No credentials. | Simulate DNS outage and block redirects to internal networks. |
-| E • Mobile | M2, M1 PKCE | Swift and Kotlin adapters launch system browser, claim verified callback links and store tokens in platform vaults. | Reject callback substitution and concurrent replay. |
-| F • WASM | M2, ADR 0004 | Run one signed, versioned event transform with explicitly granted host calls. No policy overrides. | Trap an infinite loop and reject cross-tenant handles. |
-| G • Agent identities | A, M1 key rotation | Issue audience-bound short-lived workload credentials after approval of scope and expiry. Record delegator and action. | Reject revoked grant, wrong audience and escalation through delegation. |
+| M0 liveness route and an approved HTTPS origin exist | D · Monitoring | Independent probe and public component state | Authenticated probes and customer-supplied targets |
+| M1 supplies verified realm context and scoped permissions | A · Organizations | Invite, accept and revoke membership keyed by realm, organization and user | Nested organizations and realm role grants |
+| M1 supplies a transactional outbox with stable event IDs | C · Analytics | Daily counters by realm and event type in separate storage | Audit retention and user-level tracking |
+| A and M2 hosted login can resolve the organization | B · Branding | Versioned palette and logo references with domain verification | User HTML, scripts and issuer changes |
+| M1 code flow and M2 hosted authentication pass callback tests | E · Mobile | Swift and Kotlin adapters with system browsers, verified links and platform vaults | Embedded browsers and password collection |
+| M2 defines event types and [ADR 0004](adr/0004-keys-and-extensions.md) has been reviewed | F · WASM | One signed event transform with a per-module capability list | Policy overrides and ambient host access |
+| A and M1 support scoped approvals, key rotation and revocation | G · Agent identities | Short-lived workload tokens bound to one audience and recorded delegator | Delegation chains and autonomous permission expansion |
 
-D can start independently. A and C follow M1. B, E and F wait for M2.
-G requires no plugin runtime. Keep agent execution and plugin hosting separate.
-Open decisions include retention jurisdiction, mobile platform minimums,
-sandbox budgets and workload attestation. Require threat review per interface.
+D can use a synthetic HTTPS origin while the [local server](../apps/server/src/main.rs)
+serves HTTP. A and C can proceed in parallel. G does not require F. Keep the
+[local OIDC example](oidc-demo.md) isolated from mobile and workload credentials.
+
+## Acceptance scenarios
+
+Use synthetic realms east and west, each with a team named blue. Reuse local
+object IDs across realms. Reviewers should check both the response and stored
+effects after each denied operation.
+
+| RFC | Positive case | Failure or rollback case |
+|---|---|---|
+| A | An east administrator invites a user to blue. Acceptance creates one membership. | Replay acceptance after revocation. No membership returns. The east administrator cannot enumerate west or assign realm roles. |
+| B | Verify domain control, publish a theme and revert to its previous version without changing the issuer. | Reject executable SVG, an unverified domain or another tenant's logo. The last valid theme stays active. |
+| C | Deliver the same event twice in east and once in west. Each counter increases once. | Reject payloads with account identifiers or free text. Expire input after the proposed 30 days and reject events older than the deduplication window. Audit records remain intact. |
+| D | Three consecutive failures mark the component down. The next valid response restores it. | Simulate DNS failure and redirects to private networks. Reject unapproved destinations before connecting. Publish only component status, with no internal address or response body. |
+| E | Complete one S256 exchange and clear local credentials on logout on each platform. | Deliver the same callback concurrently. At most one exchange succeeds. A substituted link or issuer creates no session. |
+| F | An approved module transforms one bounded event of the declared version. | Reject a modified module, cross-realm handle or malformed result. Terminate an infinite loop within its budget and discard partial output. |
+| G | Issue a credential whose expiry cannot exceed the approval deadline. Audit the delegator, subject, action and realm. | Revoke approval during a session. Deny further access, a different audience and any request to expand scope. |
+
+Before implementation, privacy reviewers must choose retention and replay
+windows for C. Mobile maintainers must name supported OS versions for E.
+Platform reviewers must set memory, fuel and timeout limits for F. Security
+reviewers must choose workload attestation and revocation checks for G.

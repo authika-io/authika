@@ -3,15 +3,29 @@ No funding is confirmed. Initial targets: EUR 100/month infrastructure, EUR 25,0
 
 ## Eligibility screening
 
-These are program pages, not donation links. Verify current terms before submission.
+Program pages were checked on 2026-12-17. No application or payment link is active.
+Recheck terms before applying and keep tax, bank and identity records private.
 
-| Route | Evidence to collect | Decision |
-|---|---|---|
-| [GitHub Sponsors](https://github.com/open-source/sponsors) | Supported payout country, organization authority, tax and bank verification | Hold for owner |
-| [Open Collective](https://opencollective.com/opensource) | Public activity, license, fiscal host criteria, fees and expense controls | Ask host to confirm fit |
-| [NLnet](https://nlnet.nl/propose/) | Open call, geographic eligibility, public deliverables, applicant and rates | Match a current call first |
-| [Scaleway](https://www.scaleway.com/en/) or [OVHcloud](https://www.ovhcloud.com/en/) | OSS credit terms, region, expiry and overage cap | Request written terms |
-| Vultr | Confirm current program and contact route | Unverified |
+| Route | Eligibility and next check |
+|---|---|
+| [GitHub Sponsors for organizations](https://docs.github.com/en/sponsors/receiving-sponsorships-through-github-sponsors/setting-up-github-sponsors-for-your-organization) | Authika contributes open source. An owner must verify legal operations in a [supported region](https://docs.github.com/en/sponsors/getting-started-with-github-sponsors/about-github-sponsors#supported-regions-for-github-sponsors), choose a bank or fiscal host and complete verification, including 2FA. |
+| [Open Source Collective](https://docs.oscollective.org/interested-in-joining-osc/acceptance-criteria) | The organization repository, [license](LICENSE) and [governance](GOVERNANCE.md) support screening. A maintainer should document original work and activity, identify two administrators where possible and check hosting fees. Admission is discretionary. |
+| [NLnet](https://nlnet.nl/propose/) | **Hold.** €25,000 falls within the first-grant range of €5,000–€50,000. Check fund scope, geographic fit and the authorship restrictions below. |
+| [Scaleway Startup Program](https://www.scaleway.com/en/startup-program/) | Requires a company under five years old with fewer than 50 employees that is new to Scaleway. No qualifying applicant has been established. |
+| [OVHcloud Startup Program](https://startup.ovhcloud.com/en/) | Startup and scaleup credits are time-limited. Confirm applicant status and whether community workloads qualify before including credits in the budget. |
+| Vultr | No verified offer. Exclude credits from forecasts until the provider confirms terms. |
+
+### NLnet authorship restrictions
+
+[NLnet policy v2.0](https://nlnet.nl/foundation/policies/generativeAI/2.0/)
+forbids generative AI in proposal preparation and evaluation responses, including
+ideation and translation, except for disclosed accessibility use. Do not reuse
+this AI-assisted document for an NLnet application. Disclose substantial existing
+AI-generated code. Funded deliverables must be human-authored, including code,
+design and documentation. Disclosed read-only AI review is permitted.
+Maintainers must assess whether they can meet those terms before pursuing a call.
+
+### Illustrative community budget
 
 Monthly ceiling of €100 covers €55 compute, €25 database and backup, €10
 monitoring and €10 bandwidth. A €25,000 proposal allocates €8,000 to realm
@@ -20,7 +34,7 @@ and documentation. At an illustrative €100/hour this takes 250 hours, about
 34 engineering weeks at 7.5 hours/week. Seek separate quotes for €40,000 of
 independent assessment and €10,000 of retesting. Avoid overlapping claims.
 
-### Draft grant inquiry
+### Draft inquiry for grant programs that permit AI-assisted outreach
 
 Would the current call support a Rust IAM implementation under Apache-2.0?
 We propose three publicly reviewable milestones with tenant isolation tests,

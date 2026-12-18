@@ -48,3 +48,21 @@ after confirming the source still enforces equivalent assurance.
 Run `python3 tests/migration.py` for a read-only synthetic mapping exercise.
 It uses ASCII logins and a projected schema. Live discovery and JIT require
 separate review and do not run in this fixture.
+
+### Scope of the synthetic checks
+
+The fixture models one trusted source issuer. Each client has one approved
+callback in an independent target registry keyed by realm and client ID.
+Require an exact match, including path and query. Reject unregistered clients,
+wildcards, userinfo, fragments and callbacks registered to a different realm.
+Importing an unfamiliar callback requires separate registration review.
+
+Reconciliation compares the same scoped projection on both sides. Equal counts
+can conceal substitutions, so report missing, extra and conflicting keys without
+including user values. An approved plan is distinct from a creation receipt.
+Only a committed receipt containing the run ID, created keys and revisions can
+supply rollback candidates. The fixture returns an ordered proposal, with roles
+before clients. A changed revision, missing row, foreign owner or surviving
+reference blocks the entire proposal. A live adapter must load the trusted
+receipt and complete dependency graph itself and recheck them inside the
+transaction that performs removal. No live deletion occurs in these tests.

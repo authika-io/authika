@@ -8,18 +8,24 @@
     "flow": 3,
     "origin": "https://login.example.test",
     "expires": 60,
-    "challenge": "challenge-1"
+    "challenge": "challenge-1",
+    "subject": "alice",
+    "rp_id": "example.test",
+    "id": "tx-1",
+    "issued": 10
   },
   "assertion": {
     "verified": true,
-    "at": 30,
     "operation": "approve-1",
     "session": 7,
     "origin": "https://login.example.test",
     "realm": "east",
     "client": "east-web",
     "flow": 3,
-    "challenge": "challenge-1"
+    "challenge": "challenge-1",
+    "subject": "alice",
+    "rp_id": "example.test",
+    "present": true
   },
   "cases": [
     {
@@ -45,10 +51,9 @@
       "expected": "deny"
     },
     {
-      "patch": {
-        "at": 60
-      },
-      "expected": "deny"
+      "patch": {},
+      "expected": "deny",
+      "now": 60
     },
     {
       "patch": {
@@ -79,6 +84,41 @@
         "challenge": "challenge-2"
       },
       "expected": "deny"
+    },
+    {
+      "patch": {},
+      "now": 9,
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "subject": "bob"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "rp_id": "another.test"
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "present": false
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "verified": 1
+      },
+      "expected": "deny"
+    },
+    {
+      "patch": {
+        "session": 7.0
+      },
+      "expected": "deny"
     }
   ],
   "delivery": [
@@ -87,7 +127,8 @@
         "timeout",
         "confirmed"
       ],
-      "sends": 1
+      "sends": 1,
+      "state": "accepted"
     },
     {
       "events": [
@@ -95,13 +136,15 @@
         "accepted",
         "duplicate"
       ],
-      "sends": 2
+      "sends": 2,
+      "state": "accepted"
     },
     {
       "events": [
         "permanent"
       ],
-      "sends": 1
+      "sends": 1,
+      "state": "permanent"
     },
     {
       "events": [
@@ -110,7 +153,46 @@
         "transient",
         "transient"
       ],
-      "sends": 3
+      "sends": 3,
+      "state": "exhausted"
+    },
+    {
+      "events": [
+        "timeout",
+        "transient",
+        "accepted"
+      ],
+      "sends": 1,
+      "state": "unknown"
+    },
+    {
+      "events": [
+        "timeout",
+        "not_delivered",
+        "accepted"
+      ],
+      "sends": 2,
+      "state": "accepted"
+    },
+    {
+      "events": [
+        "transient",
+        "accepted"
+      ],
+      "expires": 1,
+      "sends": 1,
+      "state": "expired"
+    },
+    {
+      "events": [
+        "transient",
+        "transient",
+        "timeout",
+        "not_delivered",
+        "accepted"
+      ],
+      "sends": 3,
+      "state": "exhausted"
     }
   ]
 }
