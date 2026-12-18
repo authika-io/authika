@@ -93,12 +93,17 @@ def unique_object(pairs):
     return result
 
 
-def load(path):
+def load_object(path):
     with Path(path).open("rb") as stream:
         raw = stream.read(LIMIT + 1)
     require(len(raw) <= LIMIT)
     obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     require(isinstance(obj, dict))
+    return obj
+
+
+def load(path):
+    obj = load_object(path)
     require(type(obj.get("version")) is int and obj["version"] == 1)
     require(type(obj.get("snapshot")) is int and 0 <= obj["snapshot"] < 2**63)
     return obj
@@ -144,12 +149,63 @@ def preview(source, target):
     return report
 
 
+class UnsupportedExport(Exception):
+    """Fixed diagnostic only. Never include a field name or value."""
+
+
+def supported(condition):
+    if not condition:
+        raise UnsupportedExport
+
+
+def discover(export, snapshot):
+    """Project one synthetic Keycloak realm into the version 1 input schema."""
+    supported(set(export) == {"id", "realm", "enabled", "users", "clients"})
+    realm = export["realm"]
+    require(isinstance(realm, str) and REALM.fullmatch(realm))
+    supported(export["enabled"] is True and export["id"] == realm)
+    users, clients = export["users"], export["clients"]
+    require(isinstance(users, list) and isinstance(clients, list))
+    require(0 < len(users) + len(clients) <= 10000)
+    projected = []
+    for user in users:
+        require(isinstance(user, dict))
+        supported(set(user) == {"id", "username", "enabled"} and user["enabled"] is True)
+        projected.append(dict(realm=realm, kind="user", id=user["id"], value=user["username"]))
+
+    client_names = set()
+    for client in clients:
+        require(isinstance(client, dict))
+        supported(set(client) == {"id", "clientId", "enabled", "protocol",
+                                  "publicClient", "redirectUris"})
+        supported(client["enabled"] is True and client["publicClient"] is True
+                  and client["protocol"] == "openid-connect")
+        name, callbacks = client["clientId"], client["redirectUris"]
+        require(isinstance(name, str) and IDENTIFIER.fullmatch(name))
+        supported(name not in client_names)
+        client_names.add(name)
+        supported(isinstance(callbacks, list) and len(callbacks) == 1)
+        projected.append(dict(realm=realm, kind="client", id=client["id"], value=callbacks[0]))
+    return {"version": 1, "snapshot": snapshot, "rows": projected}
+
+
 def main(args):
-    if len(args) != 2:
-        print("Usage: python3 tools/migration/preview.py SOURCE.json TARGET.json", file=sys.stderr)
-        return 2
     try:
-        report = preview(load(args[0]), load(args[1]))
+        if len(args) == 4 and args[0] == "--keycloak":
+            require(re.fullmatch(r"0|[1-9][0-9]{0,18}", args[1]))
+            snapshot = int(args[1])
+            require(snapshot < 2**63)
+            source = discover(load_object(args[2]), snapshot)
+        elif len(args) == 2 and args[0] != "--keycloak":
+            source = load(args[0])
+        else:
+            print("Usage: python3 tools/migration/preview.py [--keycloak SNAPSHOT] "
+                  "SOURCE.json TARGET.json", file=sys.stderr)
+            return 2
+        report = preview(source, load(args[-1]))
+    except UnsupportedExport:
+        print('{"errors":["unsupported Keycloak export"]}')
+        return 1
     except (ValueError, OSError, RecursionError):
         print('{"errors":["invalid or unreadable projection"]}')
         return 2
