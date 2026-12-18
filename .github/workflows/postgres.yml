@@ -27,5 +27,7 @@ jobs:
           docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < migrations/0001_realms.sql
           docker exec -i authika-schema-ci psql -U postgres -d authika -v ON_ERROR_STOP=1 < tests/postgres/realm_schema.sql
           test "$(docker exec authika-schema-ci psql -U postgres -d authika -Atc 'SELECT count(*) FROM realms')" = 0
+      - name: Exercise upgrades, interruption and rollback
+        run: bash tests/postgres/upgrade.sh
       - name: Restore synthetic active and disabled realms
         run: bash tests/postgres/recovery.sh
