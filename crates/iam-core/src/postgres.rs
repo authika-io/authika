@@ -1,4 +1,5 @@
 //! Internal persistence adapter. The caller must enforce authorization.
+pub mod users;
 use crate::realm::{RealmSlug, RealmState};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::PgPool;
@@ -259,7 +260,7 @@ impl RealmRepository {
 mod tests {
     use super::*;
 
-    async fn local_repo(options: PgConnectOptions) -> RealmRepository {
+    pub(super) async fn local_repo(options: PgConnectOptions) -> RealmRepository {
         assert_eq!(options.get_host(), "127.0.0.1");
         assert!(options.get_socket().is_none());
         let pool = PgPoolOptions::new()
