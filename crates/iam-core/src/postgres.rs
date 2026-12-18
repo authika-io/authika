@@ -9,6 +9,8 @@ use uuid::Uuid;
 pub enum RepositoryError {
     Conflict,
     InvalidId,
+    InvalidRegistration,
+    Unavailable,
     Internal,
 }
 
@@ -53,7 +55,95 @@ pub struct RealmRepository {
     pool: PgPool,
 }
 
+fn identity_error(err: sqlx::Error) -> RepositoryError {
+    match err {
+        sqlx::Error::Database(db) if db.is_unique_violation() => RepositoryError::Conflict,
+        sqlx::Error::Database(db) if db.is_check_violation() => {
+            RepositoryError::InvalidRegistration
+        }
+        _ => RepositoryError::Internal,
+    }
+}
+
 impl RealmRepository {
+    /// Registration eligibility only. The caller must separately authenticate
+    /// the user and authorize the requested operation.
+    pub async fn eligible(
+        &self,
+        scope: RealmScope,
+        user: Uuid,
+        client: &str,
+        redirect: &str,
+    ) -> Result<bool, RepositoryError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM active_identities
+             WHERE realm_id=$1 AND user_id=$2 AND client_id=$3 AND redirect_uri=$4)",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .bind(client)
+        .bind(redirect)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| RepositoryError::Internal)
+    }
+
+    /// Requires a trusted platform or realm administrator. An inactive realm
+    /// cannot be provisioned. The row lock serializes against realm disable.
+    pub async fn create_user(
+        &self,
+        scope: RealmScope,
+        user: Uuid,
+        login: &str,
+    ) -> Result<(), RepositoryError> {
+        if user.is_nil() {
+            return Err(RepositoryError::InvalidId);
+        }
+        let result = sqlx::query(
+            "INSERT INTO users (realm_id,id,login)
+             SELECT id,$2,$3 FROM realms WHERE id=$1 AND state='active' FOR SHARE",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .bind(login)
+        .execute(&self.pool)
+        .await
+        .map_err(identity_error)?;
+        if result.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(RepositoryError::Unavailable)
+        }
+    }
+
+    /// Register the public client and its initial callback together.
+    pub async fn register_public_client(
+        &self,
+        scope: RealmScope,
+        client: &str,
+        redirect: &str,
+    ) -> Result<(), RepositoryError> {
+        let result = sqlx::query(
+            "WITH created AS (
+              INSERT INTO public_clients (realm_id,client_id)
+              SELECT id,$2 FROM realms WHERE id=$1 AND state='active' FOR SHARE
+              RETURNING realm_id,client_id
+             ) INSERT INTO client_redirects (realm_id,client_id,redirect_uri)
+               SELECT realm_id,client_id,$3 FROM created",
+        )
+        .bind(scope.0)
+        .bind(client)
+        .bind(redirect)
+        .execute(&self.pool)
+        .await
+        .map_err(identity_error)?;
+        if result.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(RepositoryError::Unavailable)
+        }
+    }
+
     pub async fn connect(options: PgConnectOptions) -> Result<Self, RepositoryError> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
@@ -119,16 +209,44 @@ impl RealmRepository {
         target: Uuid,
         expected: i64,
     ) -> Result<Option<RealmRecord>, RepositoryError> {
-        if scope.0 != target {
+        self.transition(scope, target, expected, RealmState::Disabled)
+            .await
+    }
+
+    /// Requires explicit lifecycle permission independent of disabled realm sessions.
+    pub async fn reactivate(
+        &self,
+        scope: RealmScope,
+        target: Uuid,
+        expected: i64,
+    ) -> Result<Option<RealmRecord>, RepositoryError> {
+        self.transition(scope, target, expected, RealmState::Active)
+            .await
+    }
+
+    async fn transition(
+        &self,
+        scope: RealmScope,
+        target: Uuid,
+        expected: i64,
+        destination: RealmState,
+    ) -> Result<Option<RealmRecord>, RepositoryError> {
+        if scope.0 != target || expected < 0 {
             return Ok(None);
         }
+        let (from, to) = match destination {
+            RealmState::Disabled => ("active", "disabled"),
+            RealmState::Active => ("disabled", "active"),
+        };
         sqlx::query_as(
-            "UPDATE realms SET state = 'disabled', version = version + 1
-             WHERE id = $1 AND version = $2 AND state = 'active' AND version < 9223372036854775807
+            "UPDATE realms SET state = $4, version = version + 1
+             WHERE id = $1 AND version = $2 AND state = $3 AND version < 9223372036854775807
              RETURNING id, slug, state, version",
         )
         .bind(scope.0)
         .bind(expected)
+        .bind(from)
+        .bind(to)
         .fetch_optional(&self.pool)
         .await
         .map_err(|_| RepositoryError::Internal)?
@@ -150,6 +268,54 @@ mod tests {
             .await
             .unwrap();
         RealmRepository { pool }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn identity_lifecycle() {
+        let options: PgConnectOptions = std::env::var("AUTHIKA_TEST_DATABASE_URL")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let a = local_repo(options.clone()).await;
+        let b = local_repo(options).await;
+        let east =
+            RealmScope::from_verified_realm(a.create(Uuid::new_v4(), &slug()).await.unwrap().id)
+                .unwrap();
+        let west =
+            RealmScope::from_verified_realm(b.create(Uuid::new_v4(), &slug()).await.unwrap().id)
+                .unwrap();
+        let user = Uuid::new_v4();
+        let uri = "https://example.test/return";
+        let results = tokio::join!(
+            a.create_user(east, user, "alice"),
+            b.create_user(east, user, "alice")
+        );
+        assert!(matches!(
+            results,
+            (Ok(()), Err(RepositoryError::Conflict)) | (Err(RepositoryError::Conflict), Ok(()))
+        ));
+        b.create_user(west, user, "alice").await.unwrap();
+        assert_eq!(
+            a.register_public_client(east, "web", "https://example.test/*")
+                .await,
+            Err(RepositoryError::InvalidRegistration)
+        );
+        a.register_public_client(east, "web", uri).await.unwrap();
+        assert!(a.eligible(east, user, "web", uri).await.unwrap());
+        assert!(!b.eligible(west, user, "web", uri).await.unwrap());
+        assert!(!a
+            .eligible(east, user, "web", &format!("{uri}/"))
+            .await
+            .unwrap());
+        b.register_public_client(west, "web", uri).await.unwrap();
+        a.disable(east, east.0, 0).await.unwrap().unwrap();
+        assert!(!a.eligible(east, user, "web", uri).await.unwrap());
+        assert!(b.eligible(west, user, "web", uri).await.unwrap());
+        assert_eq!(
+            a.create_user(east, Uuid::new_v4(), "bob").await,
+            Err(RepositoryError::Unavailable)
+        );
     }
 
     fn slug() -> RealmSlug {
@@ -218,6 +384,33 @@ mod tests {
         assert_eq!(a.read(scope, first.id).await.unwrap(), Some(disabled));
         assert_eq!(a.disable(scope, first.id, 1).await.unwrap(), None);
         assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
+        assert_eq!(a.reactivate(other_scope, first.id, 1).await.unwrap(), None);
+        assert_eq!(a.reactivate(scope, first.id, -1).await.unwrap(), None);
+        assert_eq!(a.reactivate(scope, first.id, 0).await.unwrap(), None);
+        assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
+        let pair = tokio::join!(
+            a.reactivate(scope, first.id, 1),
+            b.reactivate(scope, first.id, 1)
+        );
+        let active = match pair {
+            (Ok(Some(row)), Ok(None)) | (Ok(None), Ok(Some(row))) => row,
+            other => panic!("unexpected reactivation results: {other:?}"),
+        };
+        assert_eq!(active.state, RealmState::Active);
+        assert_eq!(active.version, 2);
+        assert_eq!(a.resolve_active(&shared).await.unwrap(), Some(first.id));
+        assert_eq!(a.reactivate(scope, first.id, 2).await.unwrap(), None);
+        assert_eq!(a.disable(scope, first.id, 0).await.unwrap(), None);
+        assert_eq!(a.read(scope, first.id).await.unwrap(), Some(active));
+        a.disable(scope, first.id, 2).await.unwrap().unwrap();
+        sqlx::query("UPDATE realms SET version = $1 WHERE id = $2")
+            .bind(i64::MAX)
+            .bind(first.id)
+            .execute(&a.pool)
+            .await
+            .unwrap();
+        assert_eq!(a.reactivate(scope, first.id, i64::MAX).await.unwrap(), None);
+        assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
         sqlx::query("UPDATE realms SET version = $1 WHERE id = $2")
             .bind(i64::MAX)
             .bind(other.id)
@@ -236,6 +429,10 @@ mod tests {
             })
         );
         a.pool.close().await;
+        assert_eq!(
+            a.reactivate(scope, first.id, 3).await,
+            Err(RepositoryError::Internal)
+        );
         assert_eq!(
             a.resolve_active(&shared).await,
             Err(RepositoryError::Internal)

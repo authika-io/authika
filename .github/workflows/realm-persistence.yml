@@ -37,4 +37,6 @@ jobs:
           AUTHIKA_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/authika
         run: |
           psql "$AUTHIKA_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0001_realms.sql
+          psql "$AUTHIKA_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0002_identities.sql -f tests/postgres/identities.sql
+          cargo test --locked -p iam-core postgres::tests::identity_lifecycle -- --ignored --exact
           cargo test --locked -p iam-core postgres::tests::realm_lifecycle -- --ignored --exact

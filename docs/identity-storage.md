@@ -1,0 +1,31 @@
+# Realm identities and callback registration
+
+Apply `migrations/0002_identities.sql` once after the realm migration in a
+disposable PostgreSQL 17 database. Run
+`psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/identities.sql`.
+The test rolls back synthetic rows and checks collisions, exact callbacks,
+cross-realm joins and each lifecycle switch.
+
+User IDs and public client IDs are scoped to a realm. Logins and client IDs
+must start with an ASCII lowercase letter or digit and use at most 63 lowercase
+letters, digits, dots, underscores or hyphens. Reject invalid input instead
+of folding case. Distinct realms can reuse identifiers. Public clients have
+no secret. Credentials and confidential clients remain out of scope.
+
+Register one callback per row. The initial allowlist supports HTTPS with a
+lowercase DNS name and explicit path, or HTTP on 127.0.0.1 with an explicit
+port from 1 through 65535 and path for local development. Paths support ASCII
+letters, digits, slash, dot, underscore, tilde and hyphen. Dot segments,
+wildcards, userinfo, escapes, query strings and fragments are excluded.
+Review domain ownership before registration. Compare the original callback
+exactly under C collation. Never apply prefix matching or URL rewriting.
+
+Query `active_identities` with a trusted realm ID, a verified subject, the
+client ID and the exact callback. The view enumerates eligible registrations
+and cannot establish consent, identity, authorization or scope. Avoid unbounded
+reads because the view combines every active user with each active callback
+in the realm. Recheck lifecycle state at exchange and refresh. Production
+requires transaction coordination and revocation when disabling identities.
+Restrict writes to reviewed operations and deny updates of identity keys
+through database grants before exposing a service. Review grants, tenant
+isolation and rollback procedures before deployment.
