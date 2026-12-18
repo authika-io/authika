@@ -1,0 +1,161 @@
+"""Read-only Authika projection checker. No network or database access."""
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def plan(rows, snapshot, current, redirects):
+    if snapshot != current:
+        return ["stale"], {}
+    mapping, logins, errors = {}, set(), set()
+    rows = tuple(rows)  # Resolve references after consuming even a one-shot export.
+    for realm, kind, source, value in rows:
+        key = (realm, kind, source)
+        if key in mapping:
+            errors.add("duplicate source")
+        if kind == "user":
+            if not isinstance(value, str) or not value.isascii() or not value.strip():
+                errors.add("invalid login")
+                continue
+            login = realm, value.lower()
+            if login in logins:
+                errors.add("duplicate login")
+            logins.add(login)
+        elif kind == "client":
+            if not isinstance(value, str) or redirects.get((realm, source)) != value:
+                errors.add("unapproved redirect")
+        elif kind != "role":
+            errors.add("unsupported")
+        mapping[key] = value
+    for realm, kind, _, client in rows:
+        if kind == "role" and (realm, "client", client) not in mapping:
+            errors.add("missing client")
+    return sorted(errors), {} if errors else mapping
+
+
+def reconcile(expected, observed):
+    """Compare projected contents. Report keys only, never raw values."""
+    shared = expected.keys() & observed.keys()
+    return {
+        "missing": sorted(expected.keys() - observed.keys()),
+        "extra": sorted(observed.keys() - expected.keys()),
+        "conflicting": sorted(key for key in shared if expected[key] != observed[key]),
+    }
+
+
+@dataclass(frozen=True)
+class Record:
+    value: str
+    revision: int
+    created_by: str | None  # Immutable migration run ID, absent for existing rows.
+
+
+def rollback_plan(run, checkpoint, current, external_refs):
+    """Return a deletion order only for a complete, unchanged creation receipt."""
+    if not run or not checkpoint:
+        raise ValueError("missing creation receipt")
+    for key, record in checkpoint.items():
+        if record.created_by != run or key[1] not in {"user", "client", "role"}:
+            raise ValueError("unowned record")
+        if current.get(key) != record:
+            raise ValueError("missing or changed record")
+        if key in external_refs:
+            raise ValueError("external reference")
+    # Roles created outside this checkpoint can still depend on its clients.
+    for key, record in current.items():
+        realm, kind, _ = key
+        if (kind == "role" and key not in checkpoint
+                and (realm, "client", record.value) in checkpoint):
+            raise ValueError("dependent role")
+    return sorted(checkpoint, key=lambda key: (key[1] != "role", key))
+
+
+LIMIT = 1_048_576
+IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
+REALM = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+# Deliberately narrow callback profile. No ports, escapes, query or fragments.
+CALLBACK = re.compile(
+    r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+    r"(?:/[A-Za-z0-9_-]+)*/?"
+)
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("invalid projection")
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    require(len(pairs) == len(result))
+    return result
+
+
+def load(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT)
+    obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    require(isinstance(obj, dict))
+    require(type(obj.get("version")) is int and obj["version"] == 1)
+    require(type(obj.get("snapshot")) is int and 0 <= obj["snapshot"] < 2**63)
+    return obj
+
+
+def rows(items):
+    require(isinstance(items, list) and len(items) <= 10000)
+    for item in items:
+        require(isinstance(item, dict) and set(item) == {"realm", "kind", "id", "value"})
+        require(all(isinstance(field, str) for field in item.values()))
+        realm, kind, source, value = (item[k] for k in ("realm", "kind", "id", "value"))
+        require(REALM.fullmatch(realm) and IDENTIFIER.fullmatch(source))
+        require(kind in ("user", "client", "role"))
+        if kind == "client":
+            require(len(value) <= 1024 and CALLBACK.fullmatch(value))
+            require(len(value[8:].split("/", 1)[0]) <= 253)
+        else:
+            require(IDENTIFIER.fullmatch(value))
+        yield realm, kind, source, value
+
+
+def preview(source, target):
+    require(set(source) == {"version", "snapshot", "rows"})
+    require(set(target) in ({"version", "snapshot", "clients"},
+                            {"version", "snapshot", "clients", "observed"}))
+    redirects = {}
+    for realm, kind, client, url in rows(target["clients"]):
+        require(kind == "client" and (realm, client) not in redirects)
+        redirects[realm, client] = url
+    projected = list(rows(source["rows"]))
+    require(projected)
+    observed = {}
+    for realm, kind, key, value in rows(target.get("observed", [])):
+        require((realm, kind, key) not in observed)
+        observed[realm, kind, key] = value
+    errors, mapping = plan(projected, source["snapshot"], target["snapshot"], redirects)
+    report = {"records": len(projected), "errors": errors}
+    if not errors and "observed" in target:
+        differences = reconcile(mapping, observed)
+        report["differences"] = {key: len(values) for key, values in differences.items()}
+        if any(differences.values()):
+            errors.append("reconciliation mismatch")
+    return report
+
+
+def main(args):
+    if len(args) != 2:
+        print("Usage: python3 tools/migration/preview.py SOURCE.json TARGET.json", file=sys.stderr)
+        return 2
+    try:
+        report = preview(load(args[0]), load(args[1]))
+    except (ValueError, OSError, RecursionError):
+        print('{"errors":["invalid or unreadable projection"]}')
+        return 2
+    print(json.dumps(report, sort_keys=True))
+    return int(bool(report["errors"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

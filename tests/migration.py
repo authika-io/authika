@@ -1,6 +1,16 @@
 """Synthetic projected records only. No Keycloak or target connection."""
 import unittest
-from dataclasses import dataclass
+import json
+import subprocess
+import tempfile
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tools/migration/preview.py"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT))
+from tools.migration.preview import Record, plan as check_plan, reconcile, rollback_plan
 
 
 # Trusted target registrations, independent of the source export.
@@ -11,69 +21,7 @@ REDIRECTS = {
 
 
 def plan(rows, snapshot, current):
-    if snapshot != current:
-        return ["stale"], {}
-    mapping, logins, errors = {}, set(), set()
-    rows = tuple(rows)  # Resolve references after consuming even a one-shot export.
-    for realm, kind, source, value in rows:
-        key = (realm, kind, source)
-        if key in mapping:
-            errors.add("duplicate source")
-        if kind == "user":
-            if not isinstance(value, str) or not value.isascii() or not value.strip():
-                errors.add("invalid login")
-                continue
-            login = realm, value.lower()
-            if login in logins:
-                errors.add("duplicate login")
-            logins.add(login)
-        elif kind == "client":
-            if not isinstance(value, str) or REDIRECTS.get((realm, source)) != value:
-                errors.add("unapproved redirect")
-        elif kind != "role":
-            errors.add("unsupported")
-        mapping[key] = value
-    for realm, kind, _, client in rows:
-        if kind == "role" and (realm, "client", client) not in mapping:
-            errors.add("missing client")
-    return sorted(errors), {} if errors else mapping
-
-
-def reconcile(expected, observed):
-    """Compare projected contents. Report keys only, never raw values."""
-    shared = expected.keys() & observed.keys()
-    return {
-        "missing": sorted(expected.keys() - observed.keys()),
-        "extra": sorted(observed.keys() - expected.keys()),
-        "conflicting": sorted(key for key in shared if expected[key] != observed[key]),
-    }
-
-
-@dataclass(frozen=True)
-class Record:
-    value: str
-    revision: int
-    created_by: str | None  # Immutable migration run ID, absent for existing rows.
-
-
-def rollback_plan(run, checkpoint, current, external_refs):
-    """Return a deletion order only for a complete, unchanged creation receipt."""
-    if not run or not checkpoint:
-        raise ValueError("missing creation receipt")
-    for key, record in checkpoint.items():
-        if record.created_by != run or key[1] not in {"user", "client", "role"}:
-            raise ValueError("unowned record")
-        if current.get(key) != record:
-            raise ValueError("missing or changed record")
-        if key in external_refs:
-            raise ValueError("external reference")
-    # Roles created outside this checkpoint can still depend on its clients.
-    for key, record in current.items():
-        realm, kind, _ = key
-        if (kind == "role" and key not in checkpoint
-                and (realm, "client", record.value) in checkpoint):
-            raise ValueError("dependent role")
-    return sorted(checkpoint, key=lambda key: (key[1] != "role", key))
+    return check_plan(rows, snapshot, current, REDIRECTS)
 
 
 class Migration(unittest.TestCase):
@@ -144,6 +92,49 @@ class Migration(unittest.TestCase):
             rollback_plan("run2", receipt, current, set())
         with self.assertRaises(ValueError):
             rollback_plan("run1", current, current, set())
+
+
+class Command(unittest.TestCase):
+    user = dict(realm="east", kind="user", id="1", value="PrivateUser")
+    source = dict(version=1, snapshot=3, rows=[user])
+    target = dict(version=1, snapshot=3, clients=[])
+
+    def invoke(self, status, source, target):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ("source", "target")]
+            for path, obj in zip(paths, (source, target)):
+                path.write_bytes(obj if isinstance(obj, bytes) else json.dumps(obj).encode())
+            before = {path: path.read_bytes() for path in paths}
+            result = subprocess.run([sys.executable, SCRIPT, *paths], cwd=directory,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(before, {p: p.read_bytes() for p in Path(directory).iterdir()})
+            self.assertEqual(result.returncode, status)
+            self.assertEqual(result.stderr, b"")
+            self.assertNotIn(b"PrivateUser", result.stdout)
+            return json.loads(result.stdout)
+
+    def test_preview_and_reconcile(self):
+        self.assertEqual(self.invoke(0, self.source, self.target), {"records": 1, "errors": []})
+        self.invoke(0, self.source, self.target | {"observed": [self.user]})
+        report = self.invoke(1, self.source, self.target | {"observed": []})
+        self.assertEqual(report["differences"], {"missing": 1, "extra": 0, "conflicting": 0})
+        self.invoke(1, self.source, self.target | {"snapshot": 4})
+
+    def test_target_registration(self):
+        client = self.user | dict(kind="client", value="https://app.example.test/login")
+        source = self.source | dict(rows=[client])
+        self.invoke(1, source, self.target)
+        self.invoke(0, source, self.target | dict(clients=[client]))
+        self.invoke(2, source, self.target | dict(clients=[client, client]))
+
+    def test_reject_bad_inputs(self):
+        for source in [json.dumps(self.source).replace('{', '{"version":1,', 1).encode(), b'\xff',
+                       b" " * 1048577, self.source | dict(version=True),
+                       self.source | dict(snapshot=False), self.source | dict(rows=[]),
+                       self.source | dict(rows=[self.user | dict(password="PrivateUser")]),
+                       self.source | dict(rows=[self.user | dict(kind="credential")]),
+                       self.source | dict(rows=[self.user | dict(realm="../east")])]:
+            self.invoke(2, source, self.target)
 
 
 if __name__ == "__main__":

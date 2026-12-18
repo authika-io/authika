@@ -66,3 +66,49 @@ before clients. A changed revision, missing row, foreign owner or surviving
 reference blocks the entire proposal. A live adapter must load the trusted
 receipt and complete dependency graph itself and recheck them inside the
 transaction that performs removal. No live deletion occurs in these tests.
+
+## Offline projection checker
+
+Run `python3 tools/migration/preview.py source.json target.json` with Python
+3.10 or later. Use synthetic metadata only. Never pass a raw Keycloak export.
+The first file contains the source projection and the target snapshot number
+used when planning.
+
+```json
+{
+  "version": 1,
+  "snapshot": 3,
+  "rows": [
+    {"realm":"east","kind":"user","id":"1","value":"Alice"},
+    {"realm":"east","kind":"client","id":"2","value":"https://app.example.test/login"},
+    {"realm":"east","kind":"role","id":"3","value":"2"}
+  ]
+}
+```
+
+Supply the current snapshot and approved clients independently from a trusted
+target. Never derive the approved list from the export.
+
+```json
+{
+  "version": 1,
+  "snapshot": 3,
+  "clients": [
+    {"realm":"east","kind":"client","id":"2","value":"https://app.example.test/login"}
+  ]
+}
+```
+
+Optionally include `observed` in the target file with the same record shape
+as `rows`. This compares the entire scoped projection after migration.
+An empty array means no records exist. Omission skips reconciliation.
+User values are ASCII logins, role values are same-realm client IDs and
+client values are simple HTTPS URLs with lowercase DNS names. Ports, queries,
+fragments, escapes and wildcard callbacks are outside this projection.
+Inputs are limited to 1 MiB per file and 10,000 rows per array. Duplicate
+JSON keys and unknown fields are rejected.
+
+The command reads two files and prints counts and fixed diagnostics without
+identifiers. Exit 0 means the supplied checks passed, 1 means a conflict or
+stale snapshot, and 2 means invalid input or usage. It cannot verify the
+origin or freshness of supplied files, authorize a cutover or modify a target.
