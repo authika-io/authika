@@ -45,11 +45,15 @@ jobs:
           cp "$tmp/server.cdx.json" "$RUNNER_TEMP/candidate/"
           docker image inspect authika:repro-first --format '{{.Id}}' > "$RUNNER_TEMP/candidate/image-id.txt"
           docker save authika:repro-first -o "$RUNNER_TEMP/image.tar"
+          # Docker save may create a 0600 archive; the isolated scanner needs read access.
+          chmod 0644 "$RUNNER_TEMP/image.tar"
           cd "$RUNNER_TEMP/candidate"
           printf '%s\n' "$GITHUB_SHA" > source-commit.txt
           sha256sum authika-server server.cdx.json image-id.txt source-commit.txt > SHA256SUMS
       - name: Scan the rebuilt image without mounting the Docker socket
         run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/image.tar"
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
             -v "$RUNNER_TEMP/image.tar:/input.tar:ro" \
             aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
