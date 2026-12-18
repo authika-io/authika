@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "snapshot": 7,
+  "clients": [
+    {
+      "realm": "west",
+      "kind": "client",
+      "id": "c1",
+      "value": "https://portal.example.test/login"
+    }
+  ],
+  "observed": [
+    {
+      "realm": "west",
+      "kind": "user",
+      "id": "u1",
+      "value": "Aster"
+    },
+    {
+      "realm": "west",
+      "kind": "client",
+      "id": "c1",
+      "value": "https://portal.example.test/login"
+    }
+  ]
+}

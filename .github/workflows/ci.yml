@@ -24,6 +24,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: python3 tests/migration.py
+      - run: python3 tests/migration_fixtures.py
       - run: python3 tests/flows.py
       - run: python3 tests/doctor.py
       - run: python3 tests/release.py
