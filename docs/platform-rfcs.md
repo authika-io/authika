@@ -40,3 +40,18 @@ Before implementation, privacy reviewers must choose retention and replay
 windows for C. Mobile maintainers must name supported OS versions for E.
 Platform reviewers must set memory, fuel and timeout limits for F. Security
 reviewers must choose workload attestation and revocation checks for G.
+
+## RFC A domain exercise
+
+The [organization model](../crates/iam-core/src/organization.rs) uses one
+administrator per organization and a single in-memory record per invited user.
+Index organizations by the full realm and organization key. Provisioning must
+already be authorized. Resolve each actor from an authenticated session and
+check realm and account status before calling the model. Invitation IDs require
+the intended recipient and expire against a process-local monotonic clock.
+Revocation removes either pending or active membership. Membership grants no
+realm roles. Restart discards all state.
+
+Run `cargo test --locked -p iam-core organization::tests` to exercise replay
+and actor isolation. Before exposing this through an API, review authorization,
+persistent uniqueness and atomic transitions across replicas.
