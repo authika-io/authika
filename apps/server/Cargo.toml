@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+url = "2"
+uuid = { version = "=1.29.3", features = ["v4"] }
 axum.workspace = true
 tokio.workspace = true
 iam-core = { path = "../../crates/iam-core" }
@@ -16,7 +18,6 @@ jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
 rand = "0.9"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
-url = "2"
 
 [[example]]
 name = "oidc"

@@ -17,6 +17,8 @@ def probe(port, path, expected=None):
 
 if __name__ == "__main__":
     probe(8080, "/health/live", b"ok")
+    probe(8080, "/health/startup", b"ok")
+    probe(8080, "/health/ready", b"ok")
     probe(8025, "/readyz")
     with SMTP("127.0.0.1", 1025, timeout=5) as smtp:
         if smtp.noop()[0] != 250:
