@@ -18,11 +18,14 @@ The pinned PostgreSQL 17 container has no external network or host database.
 Capture the image digest, commit and complete run output. Require both outcomes.
 
 1. A backup missing its final 32 bytes still has a readable catalog. Restoring
-   it in one transaction must fail at end of file, leave no realm table in the
-   target and preserve both source rows. An unrelated error fails the drill.
-2. Retry the intact backup in the same target. Compare IDs, slugs, active and
-   disabled states and versions with the original snapshot. Rerun constraint
-   checks, then verify both databases still match the snapshot.
+   it in one transaction must fail at end of file, leave the target public schema
+   free of relations and preserve all source rows and the active identity view. An unrelated error fails the drill.
+2. Retry the intact backup in the same target. Compare realms, users, public clients,
+   exact redirect URIs and the active identity view against the snapshot.
+   The two realms share synthetic user and client identifiers. Only Alice
+   in the active realm may appear with the active web client and its exact
+   callback. The disabled realm, user and client must remain excluded.
+   Rerun realm constraint checks and compare both databases again.
 
 Elapsed seconds cover the successful retry and verification only. The drill
 uses two databases in one cluster. Production recovery objectives, encryption,
