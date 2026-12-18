@@ -37,3 +37,32 @@ release blockers. Missing evidence also blocks approval. Require independent
 retest of fixes and written disposition of remaining risks. Reopen affected
 gates when code or configuration changes. Security and release owners must
 sign the final record before any stable announcement.
+
+## Offline completeness check
+
+Keep the JSON record outside the public checkout. Obtain candidate identifiers
+from the reviewed build independently of the record. Use a full lowercase
+40-character commit ID and two lowercase `sha256:` digests with 64 hex digits.
+
+```sh
+python3 tools/release/check.py "$PRIVATE_RECORD" \
+    --commit "$COMMIT" --image "$IMAGE_DIGEST" --sbom "$SBOM_DIGEST"
+python3 tests/release.py
+```
+
+The [synthetic test fixture](../../tests/release.py) illustrates the JSON shape.
+The root fields are `remediation_record` (restricted findings register reference),
+`open_blockers` (array of unresolved IDs, empty to pass) and `gates` (object).
+The gate keys are `assessment`, `oidc`, `recovery`, `upgrade` and `artifacts`.
+Each gate repeats `commit`, `image` and `sbom` and records `owner`, a distinct
+`reviewer`, `environment`, `toolchain`, `date` (YYYY-MM-DD), `result` (must be
+`pass`) and `evidence`. OIDC also requires integer `mandatory_failures` of zero.
+The [checker’s GATES table](../../tools/release/check.py) lists the exact
+evidence keys for each gate. Each value should identify an access-controlled
+document or section. Never include a credential, signed URL or finding detail.
+
+Missing, duplicate or extra fields, mismatched candidates and declared blockers
+produce a nonzero exit. Exit zero means the record passed structural checks only.
+The checker cannot verify references, identity, independence, signatures or
+undisclosed blockers. Review the underlying reports and findings register
+before signing. Never use this exit code to authorize a deployment.

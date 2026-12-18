@@ -25,6 +25,7 @@ jobs:
       - run: cargo test --locked --workspace
       - run: python3 tests/migration.py
       - run: python3 tests/flows.py
+      - run: python3 tests/release.py
       - run: node --test sdk/web/index.test.mjs
       - name: Build and verify the development stack
         timeout-minutes: 20
