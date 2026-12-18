@@ -4,8 +4,11 @@ default:
 dev:
     cargo run --locked -p authika-server
 
+dev-offline:
+    cargo run --frozen -p authika-server
+
 services:
-    docker compose up -d postgres mailpit
+    docker compose up --wait --wait-timeout 120 postgres mailpit
 
 check:
     cargo fmt --all -- --check
