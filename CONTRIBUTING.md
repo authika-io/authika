@@ -6,7 +6,17 @@ Welcome! Authika is pre-alpha and not intended for production use.
 
 Start with an issue and agree on scope before substantial changes. Fork the repository and create a focused branch. Read [architecture](docs/architecture.md), [roadmap](ROADMAP.md) and [agent instructions](AGENTS.md).
 
-Follow the [local development guide](docs/development.md) to install prerequisites and run the health-only server.
+Follow the [local development guide](docs/development.md) to install prerequisites.
+Before starting services, run `python3 tools/doctor.py` from the repository root
+with Python 3.11 or newer. It checks the Rust pin, Cargo, rustfmt, Clippy,
+Docker CLI and Compose wait support. It briefly binds each default loopback
+port without listening or starting services. An existing stack will occupy
+those ports. A nonzero exit lists setup problems.
+
+The check does not contact the Docker daemon or verify image downloads.
+Run the [stack smoke test](docs/development.md#verify-all-three-services)
+after startup to verify the running services. Run `python3 -B tests/doctor.py`
+to exercise the check itself without requiring Docker or Rust.
 
 ## Before opening a pull request
 
