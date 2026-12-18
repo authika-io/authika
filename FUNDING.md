@@ -9,11 +9,19 @@ Recheck terms before applying and keep tax, bank and identity records private.
 | Route | Eligibility and next check |
 |---|---|
 | [GitHub Sponsors for organizations](https://docs.github.com/en/sponsors/receiving-sponsorships-through-github-sponsors/setting-up-github-sponsors-for-your-organization) | Authika contributes open source. An owner must verify legal operations in a [supported region](https://docs.github.com/en/sponsors/getting-started-with-github-sponsors/about-github-sponsors#supported-regions-for-github-sponsors), choose a bank or fiscal host and complete verification, including 2FA. |
-| [Open Source Collective](https://docs.oscollective.org/interested-in-joining-osc/acceptance-criteria) | The organization repository, [license](LICENSE) and [governance](GOVERNANCE.md) support screening. A maintainer should document original work and activity, identify two administrators where possible and check hosting fees. Admission is discretionary. |
+| [Open Source Collective](https://docs.oscollective.org/interested-in-joining-osc/acceptance-criteria) | The organization repository, [license](LICENSE) and [governance](GOVERNANCE.md) support screening. A maintainer should document original work and activity, confirm an authorized project representative and identify two administrators where possible. Admission is discretionary. |
 | [NLnet](https://nlnet.nl/propose/) | **Hold.** €25,000 falls within the first-grant range of €5,000–€50,000. Check fund scope, geographic fit and the authorship restrictions below. |
 | [Scaleway Startup Program](https://www.scaleway.com/en/startup-program/) | Requires a company under five years old with fewer than 50 employees that is new to Scaleway. No qualifying applicant has been established. |
 | [OVHcloud Startup Program](https://startup.ovhcloud.com/en/) | Startup and scaleup credits are time-limited. Confirm applicant status and whether community workloads qualify before including credits in the budget. |
 | Vultr | No verified offer. Exclude credits from forecasts until the provider confirms terms. |
+
+### Costs and verification
+
+- [GitHub Sponsors fees](https://docs.github.com/en/sponsors/getting-started-with-github-sponsors/about-github-sponsors) are zero for personal sponsors and up to 6% for organization sponsors. Invoiced billing avoids the 3% card component. Confirm payout terms separately.
+- [Open Source Collective fees](https://docs.oscollective.org/welcome-and-introduction-to-osc/fees.md) include 10% of incoming external funds and variable processor charges. To cover €100 in monthly bills, budget at least €111.12 in direct contributions before processing or currency conversion. There is no setup or recurring host fee.
+- Scaleway Founders offers up to €1,000 over a year. That leaves at least €200 of the €1,200 annual ceiling uncovered at full spend. OVHcloud Start advertises €10,000 over 12 months. Both offers depend on acceptance and eligible services. Count only credits actually applied to invoices.
+
+For a repeatable check, open each linked provider page, confirm the official domain after redirects and compare the current terms to this table. The linked fee schedules and startup offers were accessible on 2026-12-17. Treat an ineligible applicant, missing owner authorization or an inaccessible offer as zero committed funding. Escalate discrepancies to a maintainer before any application.
 
 ### NLnet authorship restrictions
 
