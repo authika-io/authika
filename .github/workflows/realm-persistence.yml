@@ -2,7 +2,7 @@ name: Realm persistence dependency validation
 on:
   push:
     branches:
-      - feature/m1-realm-persistence
+      - main
   pull_request:
 permissions:
   contents: read
@@ -32,3 +32,9 @@ jobs:
       - run: cargo +1.100.1 fmt --all -- --check
       - run: cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --workspace
+      - name: Exercise repository lifecycle against disposable PostgreSQL
+        env:
+          AUTHIKA_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/authika
+        run: |
+          psql "$AUTHIKA_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0001_realms.sql
+          cargo test --locked -p iam-core postgres::tests::realm_lifecycle -- --ignored --exact
