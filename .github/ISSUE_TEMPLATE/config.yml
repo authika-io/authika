@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/authika-io/authika/security/advisories/new
+    about: Sign in to send a confidential report. Never include secrets or live user data.
+  - name: Ask a setup question
+    url: https://github.com/authika-io/authika/discussions/categories/q-a
+    about: Get community help with installation and development.
+  - name: Discuss an idea
+    url: https://github.com/authika-io/authika/discussions/categories/ideas
+    about: Explore proposals before opening a scoped feature request.
