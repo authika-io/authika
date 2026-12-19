@@ -26,6 +26,13 @@ def request(path, form=None, bearer=None, status=200):
     if status is None:
         return response.status
     assert response.status == status, (path.split("?")[0], response.status)
+    if path.endswith("/revoke"):
+        assert response.getheader("Cache-Control") == "no-store"
+        if status == 200:
+            assert body == b""
+        else:
+            assert json.loads(body) in ({"error": "invalid_request"}, {"error": "invalid_client"})
+        return
     if status == 303:
         return urlsplit(response.getheader("Location"))
     if status == 200:
@@ -105,6 +112,36 @@ def test_flow():
     request("/east/userinfo", bearer=fresh["access_token"], status=401)
 
 
+def test_revocation():
+    metadata = request("/east/.well-known/openid-configuration")
+    assert metadata["revocation_endpoint"] == ISSUER + "/revoke"
+    assert metadata["revocation_endpoint_auth_methods_supported"] == ["none"]
+    for kind in ("access_token", "refresh_token"):
+        tokens = request("/east/token", grant()[0])
+        form = dict(client_id="east-web", token=tokens[kind])
+        request("/east/revoke", dict(client_id="east-web"), status=400)
+        request("/east/revoke", form | dict(token=""), status=400)
+        request("/east/revoke", list(form.items()) + [("token", "extra")], status=400)
+        request("/east/revoke", form | dict(client_id="west-web"), status=400)
+        request("/east/revoke", form | dict(client_secret="fixture"), status=400)
+        request("/east/revoke", form, bearer="fixture", status=400)
+        request("/west/revoke", form | dict(client_id="west-web"))
+        request("/east/revoke", form | dict(token="unknown"))
+        request("/east/userinfo", bearer=tokens["access_token"])
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda _: request("/east/revoke", form | dict(token_type_hint="other")),
+                          range(2)))
+        request("/east/revoke", form)
+        request("/east/userinfo", bearer=tokens["access_token"], status=401)
+        request("/east/token", refresh(tokens), status=400)
+    old = request("/east/token", grant()[0])
+    new = request("/east/token", refresh(old))
+    request("/east/revoke", dict(client_id="east-web", token=old["refresh_token"]))
+    request("/east/userinfo", bearer=new["access_token"], status=401)
+    request("/east/token", refresh(new), status=400)
+
+
 if __name__ == "__main__":
     test_flow()
+    test_revocation()
     print("OIDC demo checks passed")
