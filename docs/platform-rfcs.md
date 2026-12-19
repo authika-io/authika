@@ -55,3 +55,21 @@ realm roles. Restart discards all state.
 Run `cargo test --locked -p iam-core organization::tests` to exercise replay
 and actor isolation. Before exposing this through an API, review authorization,
 persistent uniqueness and atomic transitions across replicas.
+
+## RFC C counter exercise
+
+The [analytics projection](../crates/iam-core/src/analytics.rs) keeps today
+and the preceding 29 UTC days. Each realm accepts up to 4,096 unique events
+per day. On capacity failure, alert the operator and leave the delivery
+unacknowledged. Replays of accepted events still succeed without incrementing
+the count. Use a trusted clock and schedule daily expiry even for idle realms.
+
+The caller must supply a verified realm and immutable outbox event IDs,
+reject unexpected fields before projection and exclude all subject data.
+The model stores only anonymous event IDs and kinds by day, plus totals.
+Restart loses the projection. Rebuild from retained events before serving
+queries. No audit records are modified. Review privacy, limits, authorization
+and persistence before integration.
+
+Run `cargo test --locked -p iam-core analytics::tests` for replay, isolation,
+clock regression, expiry and capacity cases.

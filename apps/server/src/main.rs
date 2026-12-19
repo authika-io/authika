@@ -1,21 +1,37 @@
 #![forbid(unsafe_code)]
 
-use axum::{routing::get, Router};
+mod config;
+mod correlation;
+mod error;
 
-fn app() -> Router {
-    Router::new().route("/health/live", get(|| async { "ok" }))
+use axum::{response::IntoResponse, routing::get, Router};
+use iam_core::readiness::Readiness;
+
+fn app(probe: Readiness) -> Router {
+    Router::new()
+        .route("/health/live", get(|| async { "ok" }))
+        .route("/health/startup", get(|| async { "ok" }))
+        .route(
+            "/health/ready",
+            get(move || async move {
+                if probe.ready().await {
+                    "ok".into_response()
+                } else {
+                    error::unavailable()
+                }
+            }),
+        )
+        .fallback(error::fallback)
+        .method_not_allowed_fallback(error::method_not_allowed)
+        .layer(axum::middleware::from_fn(correlation::correlate))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let addr = std::env::var("AUTHIKA_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    println!(
-        "{} development server listening on {}",
-        iam_core::PRODUCT_NAME,
-        listener.local_addr()?
-    );
-    axum::serve(listener, app()).await?;
+    let settings = config::Config::load()?;
+    let probe = Readiness::new(settings.database_url.as_deref())?;
+    let listener = tokio::net::TcpListener::bind(settings.bind).await?;
+    axum::serve(listener, app(probe)).await?;
     Ok(())
 }
 
@@ -30,7 +46,7 @@ mod tests {
 
     #[tokio::test]
     async fn liveness_is_ok() {
-        let response = app()
+        let response = app(Readiness::new(None).unwrap())
             .oneshot(
                 Request::builder()
                     .uri("/health/live")
@@ -46,7 +62,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_route_is_not_found() {
-        let response = app()
+        let response = app(Readiness::new(None).unwrap())
             .oneshot(
                 Request::builder()
                     .uri("/unknown")
@@ -56,5 +72,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn failed_database_does_not_fail_liveness_or_startup() {
+        let service = app(Readiness::new(Some("postgres://127.0.0.1:1/unreachable")).unwrap());
+        for (path, status) in [("live", 200), ("startup", 200), ("ready", 503)] {
+            let response = service
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/health/{path}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            assert!(response.headers().contains_key("x-request-id"));
+        }
     }
 }

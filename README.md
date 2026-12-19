@@ -13,13 +13,22 @@ Simple self-hosting, open standards, extensible authentication, transparent Keyc
 |---|---|
 | Community foundation | In progress |
 | Rust engineering foundation | Bootstrap merged; hardening pending |
-| OIDC and identity core | Realm domain merged; OIDC planned |
+| OIDC and identity core | Realm domain and synthetic OIDC demo available |
 | Independent security review | Not started |
 | Sponsorship and grants | Not secured |
 
 See [roadmap](ROADMAP.md), [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), [governance](GOVERNANCE.md) and [funding](FUNDING.md). Track work in GitHub Issues. No installation or performance claims are made yet.
 
 ## Developer quick start
-With Rust stable and Docker installed, run `docker compose up --build` and check `curl --fail http://127.0.0.1:8080/health/live`. This is a health-only development server, not an IAM deployment. See [development guide](docs/development.md).
+From the repository root, start the health-only server with Rust via rustup
+and a C toolchain. Docker and a database are optional for this path.
+
+```sh
+cargo run --locked -p authika-server
+```
+
+In another terminal, run `curl --fail http://127.0.0.1:8080/health/live`.
+Expect `ok`. Stop the server with Ctrl+C. See the [development guide](docs/development.md)
+for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
