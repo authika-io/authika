@@ -26,3 +26,30 @@ Apply migrations 0001 and 0002 to a disposable database on 127.0.0.1 and set
 Run `cargo test --locked -p iam-core postgres::users::tests::scoped_user_search -- --ignored --exact`
 for ordered pages, literal matching, tenant boundaries, disabled records and
 a closed pool. Discard the database afterward.
+
+## Account disablement and retention (#76)
+
+The trusted caller must verify account-management permission in the selected
+realm. `disable_user` changes one active account in an active realm. It returns
+true only for the winning update. Repeated attempts, missing accounts and
+disabled realms return false. A nil ID or database failure returns an error.
+After commit, new directory and registration checks exclude the user. Other
+realms can reuse the same user ID without sharing state.
+
+Deletion is deferred. `deletion_block` is a read-only assessment. Active users
+require disablement. Disabled users stay on retention hold, preserving their
+login reservation and ID. Missing or inaccessible accounts yield no assessment.
+No outcome permits erasure. There is no queue, purge job or approved retention
+period. Database privileges must also restrict direct deletes before deployment.
+
+The repository cannot revoke existing tokens or sessions. The synthetic OIDC
+exercise uses separate in-memory state. Before exposing this operation,
+coordinate revocation and an audit record with the account change, verify
+already issued sessions lose access, and review retention, legal holds,
+backup expiry and anonymization. A previous successful eligibility lookup
+cannot authorize a later action without rechecking state.
+
+Run `cargo test --locked -p iam-core postgres::users::tests::account_lifecycle -- --ignored --exact`
+using the disposable database above. It covers concurrent disablement, retry,
+retained login collisions, cross-realm isolation, inactive realms, revoked
+registration eligibility and unavailable storage.
