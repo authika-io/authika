@@ -7,8 +7,11 @@ On each architecture, the reproducibility workflow compares two uncached builds.
 It generates a CycloneDX inventory for one server and checks the other against it.
 Trivy scans the exact first runtime image with its pinned base, via a read-only
 archive. High and critical findings, including unpatched findings, fail the job.
-Scanner or advisory database errors also block it. Inspect the seven-day JSON
-artifact and job log together. Review a proposed exception privately with
+The runtime currently uses a packaged Linux base. Missing OS inventory,
+scanner errors and advisory database errors also block the job. The summary
+counts affected package and advisory pairs, including occurrences of the same
+advisory in several packages. Use the fixed-version count to plan base updates.
+Inspect the seven-day JSON artifact and job log together. Review a proposed exception privately with
 security maintainers, recording the image digest, advisory, mitigation, owner
 and expiry. No exception is enabled or automatically accepted.
 
