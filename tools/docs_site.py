@@ -18,6 +18,7 @@ SECTIONS = {
                   "docs/adr/0003-protocol-security", "docs/adr/0004-keys-and-extensions"],
     "Delivery": ["docs/ci-plan", "docs/m0-release-gates", "docs/foundation-evidence"],
     "Security": ["SECURITY", "docs/security/threat-model",
+                 "docs/security/recovery",
                  "docs/security/dependency-audit", "docs/security/release-review", "docs/release-signing"],
     "Community": ["ROADMAP", "CONTRIBUTING", "GOVERNANCE", "CODE_OF_CONDUCT", "docs/brand-review", "FUNDING"],
 }
