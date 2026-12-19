@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "snapshot": 7,
+  "rows": [
+    {
+      "realm": "east",
+      "kind": "client",
+      "id": "c1",
+      "value": "https://portal.example.test/login"
+    },
+    {
+      "realm": "west",
+      "kind": "role",
+      "id": "r1",
+      "value": "c1"
+    }
+  ]
+}

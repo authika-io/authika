@@ -112,3 +112,70 @@ The command reads two files and prints counts and fixed diagnostics without
 identifiers. Exit 0 means the supplied checks passed, 1 means a conflict or
 stale snapshot, and 2 means invalid input or usage. It cannot verify the
 origin or freshness of supplied files, authorize a cutover or modify a target.
+
+### Discover one synthetic Keycloak realm
+
+Run `python3 tools/migration/preview.py --keycloak 3 realm.json target.json`
+using the target example above. The number is the independently recorded
+target snapshot at discovery. The checker converts the following synthetic
+realm in memory and applies the same registration and reconciliation checks.
+
+```json
+{
+  "id": "east",
+  "realm": "east",
+  "enabled": true,
+  "users": [{"id":"1","username":"Alice","enabled":true}],
+  "clients": [{
+    "id":"2",
+    "clientId":"web",
+    "enabled":true,
+    "protocol":"openid-connect",
+    "publicClient":true,
+    "redirectUris":["https://app.example.test/login"]
+  }]
+}
+```
+
+All displayed fields are required. The realm ID must equal the canonical
+realm name. Each enabled public OIDC client must have one callback and a
+unique clientId. Target registration uses the immutable client id. The
+clientId is checked for uniqueness only. No account or client is provisioned.
+
+Unsupported fields anywhere in this profile, including credentials, keys,
+roles or client secrets, block the whole export with exit 1 and a fixed
+diagnostic. Malformed JSON and invalid snapshot arguments return 2. Never
+supply real identity data or strip security fields from a real export to
+force a pass. No projection, filename or supplied field is printed.
+
+## Reusable synthetic scenarios (#203)
+
+Run from the repository root with Python 3.10 or later.
+
+```sh
+fixtures=tests/fixtures/migration
+python3 tools/migration/preview.py --keycloak 7 "$fixtures/keycloak-east.json" "$fixtures/target-east.json"
+python3 tests/migration_fixtures.py
+```
+
+The example should return two records with no errors and zero differences.
+Each target includes an independent callback registration and a projected
+post-migration snapshot. The test suite checks temporary copies before and
+after execution and matches entire reports to detect unexpected disclosure.
+
+| Input pair or change | Expected result |
+|---|---|
+| East and west exports against matching targets in parallel | Both pass, including a repeated read of east |
+| Swap targets without changing login, object IDs or callback | Reject the other realm's registration |
+| keycloak-duplicate with target-east | Block a case-insensitive login collision |
+| keycloak-credential with target-east | Reject the entire export without printing the synthetic marker |
+| projection-missing-client with target-east | A west role cannot reference the east client |
+| Snapshot 6 or absent target | Report stale state or invalid input respectively |
+| projection-rollback with a simulated receipt | Reject the wrong run, changed revision or external reference. On unchanged state propose roles before clients and preserve west |
+
+Role relationships use projected rows because the narrow Keycloak discovery
+profile blocks role exports. The rollback test constructs an in-memory receipt
+for a hypothetical committed run. Never use a source export as proof of
+ownership. The tests exercise parallel reads only. Transactional concurrency,
+write authorization and restoration against a live database require separate
+review before any real migration.

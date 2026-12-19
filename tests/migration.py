@@ -99,13 +99,13 @@ class Command(unittest.TestCase):
     source = dict(version=1, snapshot=3, rows=[user])
     target = dict(version=1, snapshot=3, clients=[])
 
-    def invoke(self, status, source, target):
+    def invoke(self, status, source, target, *options):
         with tempfile.TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ("source", "target")]
             for path, obj in zip(paths, (source, target)):
                 path.write_bytes(obj if isinstance(obj, bytes) else json.dumps(obj).encode())
             before = {path: path.read_bytes() for path in paths}
-            result = subprocess.run([sys.executable, SCRIPT, *paths], cwd=directory,
+            result = subprocess.run([sys.executable, SCRIPT, *options, *paths], cwd=directory,
                                     capture_output=True, timeout=10)
             self.assertEqual(before, {p: p.read_bytes() for p in Path(directory).iterdir()})
             self.assertEqual(result.returncode, status)
@@ -126,6 +126,42 @@ class Command(unittest.TestCase):
         self.invoke(1, source, self.target)
         self.invoke(0, source, self.target | dict(clients=[client]))
         self.invoke(2, source, self.target | dict(clients=[client, client]))
+
+    kc_user = dict(id="1", username="PrivateUser", enabled=True)
+    kc_client = dict(id="2", clientId="PrivateUser-web", enabled=True, publicClient=True,
+                     protocol="openid-connect", redirectUris=["https://app.example.test/login"])
+    export = dict(id="east", realm="east", enabled=True, users=[kc_user], clients=[kc_client])
+    registration = dict(kind="client", realm="east", id="2", value=kc_client["redirectUris"][0])
+
+    def test_keycloak_discovery_uses_existing_checks(self):
+        target = self.target | dict(clients=[self.registration], observed=[self.user, self.registration])
+        report = self.invoke(0, self.export, target, "--keycloak", "3")
+        self.assertEqual(report, {"records": 2, "errors": [],
+                                  "differences": {"missing": 0, "extra": 0, "conflicting": 0}})
+        for expected, form, snapshot in [
+            ("stale", target, "4"), ("unapproved redirect", self.target, "3"),
+            ("reconciliation mismatch", target | dict(observed=[self.user]), "3"),
+        ]:
+            self.assertEqual(self.invoke(1, self.export, form, "--keycloak", snapshot)["errors"],
+                             [expected])
+
+    def test_keycloak_unsupported_fields_block_entire_export(self):
+        for patch in [
+            {"PrivateUser-unknown": "PrivateUser"}, {"privateKey": "PrivateUser"},
+            {"roles": {}}, {"enabled": False}, {"id": "west"},
+            {"users": [self.kc_user | {"credentials": [{"value": "PrivateUser"}]}]},
+            {"users": [self.kc_user | {"enabled": False}]},
+            {"clients": [self.kc_client | {"secret": "PrivateUser"}]},
+            {"clients": [self.kc_client | {"publicClient": False}]},
+            {"clients": [self.kc_client | {"redirectUris": []}]},
+            {"clients": [self.kc_client, self.kc_client | {"id": "3"}]},
+        ]:
+            result = self.invoke(1, self.export | patch, self.target, "--keycloak", "3")
+            self.assertEqual(result, {"errors": ["unsupported Keycloak export"]})
+
+    def test_keycloak_invalid_snapshot_and_shape(self):
+        self.invoke(2, self.export, self.target, "--keycloak", "-1")
+        self.invoke(2, self.export | dict(users=[None]), self.target, "--keycloak", "3")
 
     def test_reject_bad_inputs(self):
         for source in [json.dumps(self.source).replace('{', '{"version":1,', 1).encode(), b'\xff',

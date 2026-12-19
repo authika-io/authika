@@ -1,0 +1,29 @@
+{
+  "id": "east",
+  "realm": "east",
+  "enabled": true,
+  "users": [
+    {
+      "id": "u1",
+      "username": "Aster",
+      "enabled": true
+    },
+    {
+      "id": "u2",
+      "username": "ASTER",
+      "enabled": true
+    }
+  ],
+  "clients": [
+    {
+      "id": "c1",
+      "clientId": "portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "redirectUris": [
+        "https://portal.example.test/login"
+      ]
+    }
+  ]
+}
