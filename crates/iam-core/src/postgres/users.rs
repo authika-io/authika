@@ -1,5 +1,5 @@
 //! Internal user directory. The caller must verify directory read permission.
-use super::{RealmRepository, RealmScope};
+use super::{RealmRepository, RealmScope, RepositoryError};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,63 @@ fn validate(
     Ok(())
 }
 
+/// No physical deletion path exists until retention and revocation are integrated.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeletionBlock {
+    RequiresDisablement,
+    RetentionHold,
+}
+
 impl RealmRepository {
+    /// Requires account-management permission. A retry never changes state.
+    pub async fn disable_user(
+        &self,
+        scope: RealmScope,
+        user: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        if user.is_nil() {
+            return Err(RepositoryError::InvalidId);
+        }
+        let result = sqlx::query(
+            "UPDATE users SET state='disabled'
+             WHERE realm_id=$1 AND id=$2 AND state='active'
+             AND EXISTS (SELECT 1 FROM realms WHERE id=$1 AND state='active' FOR SHARE)",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .execute(&self.pool)
+        .await
+        .map_err(|_| RepositoryError::Internal)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Read-only evaluation. None means unavailable, never permission to delete.
+    pub async fn deletion_block(
+        &self,
+        scope: RealmScope,
+        user: Uuid,
+    ) -> Result<Option<DeletionBlock>, RepositoryError> {
+        if user.is_nil() {
+            return Err(RepositoryError::InvalidId);
+        }
+        let active: Option<bool> = sqlx::query_scalar(
+            "SELECT u.state='active' FROM users u JOIN realms r ON r.id=u.realm_id
+             WHERE u.realm_id=$1 AND u.id=$2 AND r.state='active'",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| RepositoryError::Internal)?;
+        Ok(active.map(|is_active| {
+            if is_active {
+                DeletionBlock::RequiresDisablement
+            } else {
+                DeletionBlock::RetentionHold
+            }
+        }))
+    }
+
     /// Search active users of one active realm in ascending immutable UUID order.
     pub async fn search_users(
         &self,
@@ -243,5 +299,90 @@ mod tests {
             repo.search_users(scope, filter, 2, None).await,
             Err(SearchError::Internal)
         ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn account_lifecycle() {
+        let options: sqlx::postgres::PgConnectOptions = std::env::var("AUTHIKA_TEST_DATABASE_URL")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let repo = super::super::tests::local_repo(options.clone()).await;
+        let second = super::super::tests::local_repo(options).await;
+        let east = Uuid::new_v4();
+        let west = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let uri = "https://app.example.test/callback";
+        for id in [east, west] {
+            repo.create(id, &RealmSlug::parse(&id.to_string()).unwrap())
+                .await
+                .unwrap();
+            let scope = RealmScope::from_verified_realm(id).unwrap();
+            repo.create_user(scope, user, "alice").await.unwrap();
+            repo.register_public_client(scope, "web", uri)
+                .await
+                .unwrap();
+            assert!(repo.eligible(scope, user, "web", uri).await.unwrap());
+        }
+        let scope = RealmScope::from_verified_realm(east).unwrap();
+        let other = RealmScope::from_verified_realm(west).unwrap();
+        let missing = Uuid::new_v4();
+        assert!(!repo.disable_user(scope, missing).await.unwrap());
+        assert_eq!(
+            repo.disable_user(scope, Uuid::nil()).await,
+            Err(RepositoryError::InvalidId)
+        );
+        let pair = tokio::join!(
+            repo.disable_user(scope, user),
+            second.disable_user(scope, user)
+        );
+        assert!(matches!(
+            pair,
+            (Ok(true), Ok(false)) | (Ok(false), Ok(true))
+        ));
+        assert!(!repo.disable_user(scope, user).await.unwrap());
+        assert!(!repo.eligible(scope, user, "web", uri).await.unwrap());
+        assert!(repo.eligible(other, user, "web", uri).await.unwrap());
+        assert!(repo
+            .search_users(scope, Id(user), 1, None)
+            .await
+            .unwrap()
+            .users
+            .is_empty());
+
+        for _ in 0..2 {
+            assert_eq!(
+                repo.deletion_block(scope, user).await.unwrap(),
+                Some(DeletionBlock::RetentionHold)
+            );
+            assert_eq!(
+                repo.deletion_block(other, user).await.unwrap(),
+                Some(DeletionBlock::RequiresDisablement)
+            );
+        }
+        assert_eq!(repo.deletion_block(scope, missing).await.unwrap(), None);
+        assert_eq!(
+            repo.deletion_block(scope, Uuid::nil()).await,
+            Err(RepositoryError::InvalidId)
+        );
+        assert_eq!(
+            repo.create_user(scope, Uuid::new_v4(), "alice").await,
+            Err(RepositoryError::Conflict)
+        );
+        repo.disable(other, west, 0).await.unwrap().unwrap();
+        assert!(!repo.disable_user(other, user).await.unwrap());
+        assert_eq!(repo.deletion_block(other, user).await.unwrap(), None);
+        repo.reactivate(other, west, 1).await.unwrap().unwrap();
+        assert!(repo.eligible(other, user, "web", uri).await.unwrap());
+        repo.pool.close().await;
+        assert_eq!(
+            repo.disable_user(scope, user).await,
+            Err(RepositoryError::Internal)
+        );
+        assert_eq!(
+            repo.deletion_block(scope, user).await,
+            Err(RepositoryError::Internal)
+        );
     }
 }
