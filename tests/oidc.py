@@ -32,21 +32,24 @@ def request(path, form=None, bearer=None, status=200):
         return json.loads(body)
 
 
-def grant():
+def grant(realm="east"):
+    assert realm in ("east", "west")
+    client = realm + "-web"
+    foreign = "west-web" if realm == "east" else "east-web"
     verifier = secrets.token_urlsafe(32)
     digest = hashlib.sha256(verifier.encode()).digest()
-    params = dict(client_id="east-web", redirect_uri=CALLBACK, scope="openid",
+    params = dict(client_id=client, redirect_uri=CALLBACK, scope="openid",
                   response_type="code", state=secrets.token_urlsafe(), nonce=secrets.token_urlsafe(),
                   code_challenge_method="S256",
                   code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="))
     for override in [dict(redirect_uri=CALLBACK + "/"), dict(code_challenge_method="plain"),
-                     dict(client_id="west-web")]:
-        request("/east/authorize?" + urlencode(params | override), status=400)
-    location = request("/east/authorize?" + urlencode(params), status=303)
+                     dict(client_id=foreign)]:
+        request(f"/{realm}/authorize?" + urlencode(params | override), status=400)
+    location = request(f"/{realm}/authorize?" + urlencode(params), status=303)
     assert location._replace(query="").geturl() == CALLBACK
     query = parse_qs(location.query)
-    assert query["state"] == [params["state"]] and query["iss"] == [ISSUER]
-    return dict(client_id="east-web", code=query["code"][0], grant_type="authorization_code",
+    assert query["state"] == [params["state"]] and query["iss"] == [f"http://127.0.0.1:8081/{realm}"]
+    return dict(client_id=client, code=query["code"][0], grant_type="authorization_code",
                 code_verifier=verifier, redirect_uri=CALLBACK), params["nonce"]
 
 

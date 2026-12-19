@@ -1,0 +1,25 @@
+name: Synthetic authentication integration
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned demo verifier in a disposable environment
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/python" -m pip install --only-binary=:all: --require-hashes -r tests/sdk-requirements.txt
+      - name: Test clients against both local realms
+        run: |
+          source "$RUNNER_TEMP/sdk/bin/activate"
+          cargo test --locked -p iam-core flow::tests
+          cargo build --locked --example oidc
+          node --test sdk/web/index.test.mjs
+          if test -d sdk/python; then python -B sdk/python/test_authika.py; fi
+          if test -d sdk/node; then node --test sdk/node/index.test.mjs; fi
+          python -B tests/sdk_live.py
