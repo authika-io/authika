@@ -1,0 +1,41 @@
+# Local liveness baseline (#55)
+
+Use the pinned Rust toolchain, Python 3 and an idle machine. Build with
+`cargo build --locked -p authika-server`. Start the binary in a dedicated
+terminal with request logging redirected consistently across measurements.
+
+```sh
+env -u AUTHIKA_DATABASE_URL AUTHIKA_BIND=127.0.0.1:19055 target/debug/authika-server 2>/dev/null
+```
+
+In a second terminal run the following, then stop the server with Ctrl+C.
+
+```sh
+python3 tests/benchmark.py
+python3 tools/benchmark.py --port 19055 --warmup 10 --samples 100
+```
+
+The client opens a fresh loopback TCP connection per sequential GET to
+`/health/live`. It accepts only HTTP 200 with the exact body `ok`. It follows
+no redirects, uses no proxy and accepts no host or URL. Use only a port you
+control. Each socket operation has a two-second timeout. The limits are 100
+warmups and 1,000 measured requests. Timing uses the monotonic performance
+counter from connection setup through response handling and connection close.
+
+The JSON report separates warmup and measured errors by category. Any failure
+makes the command exit nonzero. Discard such runs for comparisons. Percentiles
+use nearest rank among successful measured requests, with null for no successes.
+Environment fields exclude machine names, paths, network addresses and user data.
+
+## Example measured run
+
+On Linux x86_64 with three reported logical CPUs, Python 3.12.14 and the
+debug binary, all 10 warmups and 100 measured requests succeeded. Latencies
+in microseconds were p50 588.257, p95 2654.981 and p99 6062.101.
+The local binary SHA-256 was
+`f03a5b6117298ea11359813bc48def49f99e92e851e1260cb99a425957d2888d`.
+
+This single development run includes client overhead and scheduler noise.
+For comparisons, record the revision, build profile and environment, repeat
+several times on the same host and retain every JSON report. These numbers
+establish no CI threshold, authentication throughput or production capacity.

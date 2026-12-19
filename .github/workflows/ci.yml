@@ -28,6 +28,10 @@ jobs:
       - run: python3 tests/flows.py
       - run: python3 tests/doctor.py
       - run: python3 tests/release.py
+      - run: python3 tests/benchmark.py
+      - run: python3 tests/provenance.py
+      - run: python3 tests/sbom.py
+      - run: bash tests/signatures.sh
       - run: node --test sdk/web/index.test.mjs
       - name: Build and verify the development stack
         timeout-minutes: 20

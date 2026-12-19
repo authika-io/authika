@@ -17,3 +17,32 @@ Publish exact verification commands only after tool selection and execution agai
 Test valid signature, modified artifact, wrong identity, missing attestation and unavailable verification service. Record results for both architectures. On compromise suspend publication, identify affected digests, notify users, revoke applicable credentials and rebuild from reviewed source. Do not silently replace released artifacts.
 
 Human approval required for signing identity, permissions, tool versions, publication and incident procedure. No production release until all roadmap security gates pass.
+
+## Offline detached signature exercise (#53)
+
+The local check requires Bash and OpenSSL 3. Its trust root is a separately
+authenticated RSA public key fingerprint. Use SHA-256 over DER-encoded
+SubjectPublicKeyInfo, written as 64 lowercase hexadecimal digits. A fingerprint
+downloaded beside an artifact cannot establish trust. Confirm the authorized
+signer's fingerprint through an independent, authenticated channel and check
+the key's purpose, validity and revocation status before use. Reject unavailable
+or stale trust information. No Authika release key has been designated.
+
+Run `bash tests/signatures.sh` to generate two temporary RSA key pairs, sign
+a synthetic file and test verification. The exercise removes its keys on exit.
+For a separate disposable fixture, use the following command with a trusted
+pin supplied independently of the files.
+
+```sh
+bash tools/verify-artifact.sh fixture.bin fixture.sig signer.pem "$TRUSTED_SPKI_SHA256"
+```
+
+The signature must be raw RSA-PSS over the exact artifact bytes using SHA-256,
+MGF1-SHA-256 and a 32-byte salt. The verifier parses the PEM public key, checks
+the pin and uses the same canonical key bytes for verification. A nonzero exit
+requires rejection. Keep the verified bytes immutable through consumption.
+
+Success establishes only that the pinned key signed those bytes. It does not
+verify key custody, expiry, revocation, source commit, workload identity or
+provenance. This offline exercise cannot replace Sigstore identity checks,
+GitHub attestations, independent review or the stable release gates.
