@@ -26,7 +26,7 @@ for section, names in {
     "Start here": ["configuration"],
     "Design": ["flow-engine"],
     "Storage": ["identity-storage", "migrations", "user-search"],
-    "Security": ["security/provenance", "security/sbom"],
+    "Security": ["security/provenance", "security/sbom", "security/incident-response"],
     "Delivery": ["benchmarks", "testing"],
 }.items():
     for name in names:
