@@ -173,5 +173,77 @@ class Command(unittest.TestCase):
             self.invoke(2, source, self.target)
 
 
+@unittest.skipUnless(sys.platform.startswith(("linux", "darwin")), "POSIX journal")
+class Audit(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.source = self.directory / "PrivateSource.json"
+        self.target = self.directory / "PrivateTarget.json"
+        self.source.write_text(json.dumps(Command.source))
+        self.target.write_text(json.dumps(Command.target))
+
+    def invoke(self, filename, status, *options):
+        result = subprocess.run([sys.executable, SCRIPT, "--audit", filename, *options,
+                                 self.source, self.target], cwd=self.directory,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, status)
+        self.assertEqual(result.stderr, b"")
+        self.assertNotIn(b"Private", result.stdout)
+        return json.loads(result.stdout)
+
+    def event(self, filename, outcome):
+        path = self.directory / filename
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        raw = path.read_text()
+        self.assertEqual(len(raw.splitlines()), 1)
+        for marker in ["Private", "east", "west", "credentials", "example.test"]:
+            self.assertNotIn(marker, raw)
+        event = json.loads(raw)
+        self.assertEqual(set(event), {"version", "time", "event_id", "action", "outcome",
+                                      "approval", "realm_scopes"})
+        self.assertEqual(event["approval"], "not_requested")
+        self.assertEqual(event["outcome"], outcome)
+        return event
+
+    def test_scopes_and_replay(self):
+        users = [Command.user, Command.user | {"realm": "west"}]
+        self.source.write_text(json.dumps(Command.source | {"rows": users}))
+        self.invoke("first.jsonl", 0)
+        first = self.event("first.jsonl", "passed")
+        self.assertEqual(first["realm_scopes"], [{"ordinal": 1, "records": 1},
+                                                 {"ordinal": 2, "records": 1}])
+        self.assertEqual(first["action"], "projection_preview")
+        self.invoke("first.jsonl", 2)
+        self.assertEqual(first, self.event("first.jsonl", "passed"))
+        self.invoke("second.jsonl", 0)
+        self.assertNotEqual(first["event_id"], self.event("second.jsonl", "passed")["event_id"])
+
+    def test_failure_audits(self):
+        self.source.write_text(json.dumps(Command.export | {"credentials": ["PrivateValue"]}))
+        self.invoke("blocked.jsonl", 1, "--keycloak", "3")
+        event = self.event("blocked.jsonl", "blocked")
+        self.assertEqual(event["action"], "keycloak_preview")
+        self.assertEqual(event["realm_scopes"], [])
+        self.source.write_text("malformed PrivateValue")
+        self.invoke("invalid.jsonl", 2)
+        self.event("invalid.jsonl", "invalid_input")
+        self.source.write_text(json.dumps(Command.source))
+        self.target.unlink()
+        self.invoke("missing.jsonl", 2)
+        self.event("missing.jsonl", "invalid_input")
+
+    def test_journal_destination_rejected(self):
+        link = self.directory / "linked.jsonl"
+        link.symlink_to(self.source)
+        original = self.source.read_bytes()
+        for filename in ["linked.jsonl", "../escape.jsonl", "/tmp/escape.jsonl", ".hidden.jsonl"]:
+            self.assertEqual(self.invoke(filename, 2), {"errors": ["audit journal unavailable"]})
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(list(self.directory.glob(".audit-*")))
+
+
 if __name__ == "__main__":
     unittest.main()
