@@ -42,3 +42,22 @@ demo session. Never log codes or bearer credentials.
 
 Run `cargo test --locked --example oidc` to check realm isolation, revocation
 and expiration. The Python client additionally checks code replay after rotation.
+
+## Revocation (#96)
+
+POST form-encoded `client_id` and `token` to the discovered
+`revocation_endpoint` (for example `/east/revoke`). The demo supports one
+public client per realm. The identifier selects the registered client,
+while possession of the token enables revocation. No client secret or
+Authorization header is accepted. Keep credentials out of URLs and logs.
+
+Revoking a current unexpired access token or a current or previously rotated
+refresh token ends the entire grant. The latter covers a refresh that wins
+a race with revocation. Type hints are ignored. Unknown, foreign and already
+revoked tokens receive the same empty HTTP 200 response as a successful
+revocation. Invalid form data and unsupported client authentication receive
+generic HTTP 400 errors. Offline ID tokens remain valid through expiry.
+
+Run `python3 tests/oidc.py` against the loopback example to check isolation,
+malformed requests, concurrent repeats and revocation after rotation.
+Require security review before extending this model beyond synthetic users.

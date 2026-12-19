@@ -102,6 +102,8 @@ struct Metadata {
     issuer: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    revocation_endpoint: String,
+    revocation_endpoint_auth_methods_supported: [&'static str; 1],
     jwks_uri: String,
     userinfo_endpoint: String,
     response_types_supported: [&'static str; 1],
@@ -116,6 +118,8 @@ async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
     Json(Metadata {
         authorization_endpoint: format!("{issuer}/authorize"),
         token_endpoint: format!("{issuer}/token"),
+        revocation_endpoint: format!("{issuer}/revoke"),
+        revocation_endpoint_auth_methods_supported: ["none"],
         jwks_uri: format!("{issuer}/keys"),
         userinfo_endpoint: format!("{issuer}/userinfo"),
         issuer,
@@ -300,6 +304,45 @@ async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<
     }
     Ok(Json(tokens))
 }
+#[derive(Deserialize)]
+struct Revocation {
+    client_id: String,
+    token: String,
+    client_secret: Option<String>,
+    #[serde(rename = "token_type_hint")]
+    _hint: Option<String>,
+}
+
+// RFC 7009 subset for the single registered public client in each realm.
+async fn revoke(
+    State(r): State<Tenant>,
+    headers: HeaderMap,
+    form: Result<Form<Revocation>, axum::extract::rejection::FormRejection>,
+) -> Result<StatusCode, Error> {
+    let Form(q) = form.map_err(|_| error("invalid_request"))?;
+    if q.token.trim().is_empty() {
+        return Err(error("invalid_request"));
+    }
+    let mut store = r.store.lock().unwrap();
+    if q.client_id != r.client
+        || headers.contains_key("authorization")
+        || q.client_secret.is_some()
+        || store.disabled.contains(&Principal::Client)
+    {
+        return Err(error("invalid_client"));
+    }
+    let now = Instant::now();
+    store.prune(now);
+    // Ignore hints. Include spent refresh tokens so that rotation racing
+    // revocation cannot leave a surviving successor to a revoked grant.
+    store.sessions.retain(|s| {
+        !(s.refresh == q.token
+            || s.used.contains(&q.token)
+            || (s.access_exp > now && s.access == q.token))
+    });
+    Ok(StatusCode::OK)
+}
+
 fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<(), StatusCode> {
     if h.get_all("authorization").iter().count() != 1 {
         return Err(StatusCode::UNAUTHORIZED);
@@ -365,6 +408,7 @@ fn routes(realm: Tenant) -> Router {
         .route("/keys", get(keys))
         .route("/authorize", get(authorize))
         .route("/token", post(token))
+        .route("/revoke", post(revoke))
         .route("/userinfo", get(userinfo))
         .route("/logout", post(logout))
         .with_state(realm)
