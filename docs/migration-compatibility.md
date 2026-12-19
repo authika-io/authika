@@ -179,3 +179,43 @@ for a hypothetical committed run. Never use a source export as proof of
 ownership. The tests exercise parallel reads only. Transactional concurrency,
 write authorization and restoration against a live database require separate
 review before any real migration.
+
+## Local preview audit (#196)
+
+On POSIX systems, use a private working directory on a filesystem that supports
+hard links. The following example creates one event for a synthetic preview.
+
+```sh
+root="$PWD"
+fixtures="$root/tests/fixtures/migration"
+(
+  cd "$(mktemp -d)" || exit 1
+  python3 "$root/tools/migration/preview.py" --audit east-run.jsonl --keycloak 7 \
+    "$fixtures/keycloak-east.json" "$fixtures/target-east.json" &&
+    cat east-run.jsonl
+)
+```
+
+Choose a fresh filename for each run. Use 1–80 letters, digits, underscores
+or hyphens followed by `.jsonl`. A preexisting name, symlink, invalid path
+or publication failure returns 2 and suppresses the preview report. The
+checker never overwrites a journal. Omitting `--audit` keeps checks read-only.
+
+Each private file contains one JSON line with a random event ID, UTC time,
+schema version, preview action, approval state and outcome. Source realm
+ordinals start at one in order of appearance and apply only within that
+event. Counts include rejected records when the projection passed structural
+validation. Unsupported exports and invalid inputs have no trusted scope.
+The file excludes raw names, identifiers, paths and diagnostics. Counts
+can still reveal sensitive information. Keep these files private and use
+synthetic inputs only.
+
+Approval always reads `not_requested`. The checker has no authenticated
+reviewer or apply operation. The local owner can change or remove these
+files. Before enabling writes, require human security review of authenticated
+approval bound to a plan digest, persistent realm identity, access controls
+and durable storage of approval and apply outcomes.
+
+Run `python3 tests/migration.py` and `python3 tests/migration_fixtures.py`
+to verify scope separation, redaction, duplicate destinations, malformed
+input, missing files and rejection of symlinks.

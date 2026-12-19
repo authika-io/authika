@@ -1,9 +1,13 @@
-"""Read-only Authika projection checker. No network or database access."""
+"""Offline projection checker with optional local audit output."""
 import json
+import os
 import re
 import sys
+import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 
 def plan(rows, snapshot, current, redirects):
@@ -189,28 +193,72 @@ def discover(export, snapshot):
     return {"version": 1, "snapshot": snapshot, "rows": projected}
 
 
-def main(args):
+def evaluate(args):
+    """Return CLI status, public report and validated source-side scope counts."""
     try:
-        if len(args) == 4 and args[0] == "--keycloak":
+        if len(args) == 4:
             require(re.fullmatch(r"0|[1-9][0-9]{0,18}", args[1]))
             snapshot = int(args[1])
             require(snapshot < 2**63)
             source = discover(load_object(args[2]), snapshot)
-        elif len(args) == 2 and args[0] != "--keycloak":
-            source = load(args[0])
         else:
-            print("Usage: python3 tools/migration/preview.py [--keycloak SNAPSHOT] "
-                  "SOURCE.json TARGET.json", file=sys.stderr)
-            return 2
+            source = load(args[0])
         report = preview(source, load(args[-1]))
     except UnsupportedExport:
-        print('{"errors":["unsupported Keycloak export"]}')
-        return 1
+        return 1, {"errors": ["unsupported Keycloak export"]}, []
     except (ValueError, OSError, RecursionError):
-        print('{"errors":["invalid or unreadable projection"]}')
+        return 2, {"errors": ["invalid or unreadable projection"]}, []
+    # Ordinals are local to one event, assigned by first appearance in the export.
+    counts = {}
+    for row in source["rows"]:
+        realm = row["realm"]
+        counts[realm] = counts.get(realm, 0) + 1
+    return int(bool(report["errors"])), report, list(counts.values())
+
+
+def record_audit(filename, keycloak, status, counts):
+    """Create one private event. No raw fields or diagnostic strings cross this boundary."""
+    event = {
+        "version": 1,
+        "event_id": str(uuid4()),
+        "time": datetime.now(timezone.utc).isoformat(),
+        "action": "keycloak_preview" if keycloak else "projection_preview",
+        "approval": "not_requested",
+        "outcome": ("passed", "blocked", "invalid_input")[status],
+        "realm_scopes": [{"ordinal": n, "records": count}
+                         for n, count in enumerate(counts, start=1)],
+    }
+    # Restrict output to a new regular file in the caller's trusted working directory.
+    if os.name != "posix" or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}\.jsonl", filename):
+        raise ValueError("invalid journal destination")
+    payload = (json.dumps(event, sort_keys=True) + "\n").encode()
+    with tempfile.NamedTemporaryFile(dir=".", prefix=".audit-") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+        # Atomic publication without replacing a prior file or following a symlink.
+        os.link(stream.name, filename)
+
+
+def main(args):
+    journal = None
+    if args[:1] == ["--audit"] and len(args) >= 2:
+        journal, args = args[1], args[2:]
+    keycloak = args[:1] == ["--keycloak"]
+    if len(args) != (4 if keycloak else 2) or "--audit" in args:
+        print("Usage: python3 tools/migration/preview.py [--audit FILE.jsonl] "
+              "[--keycloak SNAPSHOT] SOURCE.json TARGET.json", file=sys.stderr)
         return 2
+    status, report, counts = evaluate(args)
+    if journal is not None:
+        try:
+            require(all(Path(arg).name != journal for arg in args[-2:]))
+            record_audit(journal, keycloak, status, counts)
+        except (OSError, ValueError):
+            print('{"errors":["audit journal unavailable"]}')
+            return 2
     print(json.dumps(report, sort_keys=True))
-    return int(bool(report["errors"]))
+    return status
 
 
 if __name__ == "__main__":
