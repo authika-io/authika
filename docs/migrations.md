@@ -1,0 +1,53 @@
+# PostgreSQL migrations (#41)
+
+Use PostgreSQL 17 with a dedicated database and a trusted schema owner.
+Only the migration owner should have CREATE privileges in public. The runner
+requires a POSIX shell, sha256sum, mktemp, sed, grep and psql. Review the
+checkout before executing any SQL. Supply credentials with a protected libpq
+password file. Use certificate and hostname verification for remote connections.
+
+## Install or upgrade
+
+Verify the destination and take a restorable backup before upgrading. For
+the local Compose database, use the following commands after PostgreSQL starts.
+
+```sh
+export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=authika PGDATABASE=authika
+psql -X -w -c 'SELECT current_database(), current_user, inet_server_addr()'
+sh tools/migrate.sh
+psql -X -w -c 'TABLE public.authika_migrations'
+```
+
+The default target is 0002. For a test of the previous release, start with
+an empty database and run `sh tools/migrate.sh 0001`. Run the default command
+to upgrade it. Both files must be present. The tool supports only these two
+reviewed scripts. It never adopts tables created by manually applying SQL.
+For an untracked development schema, use a separate empty database. Keep the
+original until a maintainer validates a data transition and recovery plan.
+
+The runner snapshots and checksums both original files. It removes the known
+outer transaction wrapper from the working copy of 0002 so both migrations
+and the ledger commit together. Scripts must remain trusted, transactional SQL.
+The wrapper checks do not parse arbitrary SQL. A transaction-scoped advisory
+lock serializes cooperating runners. A lock wait beyond 30 seconds aborts.
+The ledger rejects gaps, changed checksums and downgrades. It checks recorded
+history and cannot detect arbitrary schema edits.
+
+## Failure and verification
+
+Treat any nonzero exit as a failed or uncertain run. After an interruption,
+reconnect, inspect the ledger and compare it with the original file checksums.
+A disconnect during commit can leave a completed migration. Retry the same
+reviewed checkout after resolving the cause. Never edit the ledger to bypass
+a mismatch. For an incompatible committed upgrade, restore a verified backup
+to a new database and validate the recovered data before redirecting traffic.
+
+Run `bash tests/postgres/upgrade.sh` with Docker. It creates two disposable
+databases inside an isolated PostgreSQL container. The drill checks an empty
+install, unchanged timestamps on rerun, rejection of a downgrade and an
+edited file, then a 0001 upgrade with a disabled realm. A DDL conflict and
+a terminated migration connection must each leave 0001 data and history
+intact. The final retry must match fresh checksums and pass the identity
+constraints. Record the checkout commit, image digest, exit status and
+output for review. Run the separate [recovery drill](security/release-review.md)
+for backup restoration. Require human migration and security review before use.
