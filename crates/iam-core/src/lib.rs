@@ -7,6 +7,7 @@ pub const PRODUCT_NAME: &str = "Authika";
 pub mod analytics;
 pub mod flow;
 pub mod organization;
+pub mod password_policy;
 pub mod postgres;
 pub mod readiness;
 pub mod realm;
