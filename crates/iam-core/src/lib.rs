@@ -2,6 +2,8 @@
 
 //! Domain and internal persistence boundary.
 
+pub mod roles;
+
 pub const PRODUCT_NAME: &str = "Authika";
 
 pub mod analytics;
