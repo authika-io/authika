@@ -25,6 +25,17 @@ for (const realm of ["east", "west"]) {
       assert.equal(url, issuer + "/token");
       return request(url, { method: "POST", body });
     },
+    async userinfo(url, access) {
+      assert.equal(url, issuer + "/userinfo");
+      return request(url, { headers: { Authorization: "Bearer " + access } });
+    },
+    async revoke(url, access) {
+      assert.equal(url, issuer + "/logout");
+      const response = await fetch(url, {
+        method: "POST", headers: { Authorization: "Bearer " + access }, redirect: "error",
+      });
+      return response.status === 204;
+    },
     verifyIdToken(token, expected) {
       const verifier = spawnSync("python3", ["-c", `
 import json, sys, jwt
@@ -48,10 +59,19 @@ print(json.dumps(claims))
   const session = await client.callback(callback);
   await assert.rejects(client.callback(callback));
   assert.equal(session.subject, realm + "-alice");
-  const headers = { Authorization: "Bearer " + session.accessToken };
-  assert.equal((await request(issuer + "/userinfo", { headers })).sub, session.subject);
-  const logout = await fetch(issuer + "/logout", { method: "POST", headers, redirect: "error" });
-  assert.equal(logout.status, 204);
-  assert.equal((await fetch(issuer + "/userinfo", { headers, redirect: "error" })).status, 401);
-  console.log(realm + " callback, signature, replay and logout passed");
+  assert.equal(await session.status(), true);
+  const old = session.accessToken;
+  const [first, second] = await Promise.all([session.refresh(), session.refresh()]);
+  assert.ok(first === second && first !== old);
+  assert.equal(await session.status(), true);
+  async function rejected(token) {
+    const headers = { Authorization: "Bearer " + token };
+    assert.equal((await fetch(issuer + "/userinfo", { headers, redirect: "error" })).status, 401);
+  }
+  await rejected(old);
+  await session.logout();
+  assert.equal(await session.status(), false);
+  await assert.rejects(session.refresh());
+  await rejected(first);
+  console.log(realm + " callback, signature, replay, rotation, status and logout passed");
 }

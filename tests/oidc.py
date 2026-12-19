@@ -74,6 +74,7 @@ def test_flow():
     form, nonce = grant()
     request("/west/token", form | dict(client_id="west-web"), status=400)
     tokens = request("/east/token", form)
+    assert jwt.get_unverified_header(tokens["id_token"])["kid"] == request("/east/keys")["keys"][0]["kid"]
     keys = [jwt.PyJWK.from_dict(request("/" + name + "/keys")["keys"][0]).key
             for name in ("east", "west")]
 
