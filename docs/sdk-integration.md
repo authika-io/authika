@@ -33,3 +33,17 @@ cover wrong audiences and transport failures.
 The suite does not establish MFA or federation assurance, bind published
 flow versions to a running issuer, or test real browser storage. These
 remain open pending implementation and security review.
+
+## Token rotation and interoperability (#109)
+
+For each backend the runner checks discovery against the expected loopback
+URLs before exchanging a PKCE code. East and west run concurrently. Separate
+grants exercise initial access and rotated access so no SDK callback needs
+to accept a reused nonce. The runner keeps the original ID token because
+the demo refresh response omits it. Each SDK checks identity against UserInfo.
+The runner also checks foreign-realm denial, invalidated access, and rejected
+refresh after logout. The revocation suite exercises duplicate requests.
+
+Only the harness handles refresh credentials. These checks cover SDK consumption
+of rotated access tokens. They do not certify SDK-managed refresh or compliance
+with an external provider.
