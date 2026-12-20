@@ -149,3 +149,21 @@ must use the same verified catalog and realm snapshot. Runtime UI integration,
 administrator authorization and durable updates require human review.
 Run `cargo test --locked -p iam-core flow::authentication` for policy changes,
 scope rejection, concurrent edits and attempted downgrades.
+
+## Effective configuration (#115)
+
+Call `RealmAuthentication::effective` with the trusted active realm state
+and pinned catalog. An absent override inherits the realm minimum and the
+standard layout. A valid override selects its own layout and may strengthen
+the minimum. The resolved minimum is a floor. Every mandatory step in the
+catalog still runs. Presentation and flow startup use this same resolver.
+
+Compare complete snapshots inside the server. Realm edits advance the realm
+revision. Catalog publication changes the flow version and requires a new
+realm pin. A recreated realm configuration or catalog has a distinct identity
+even if counters repeat. A stale pin, retirement or disabled realm blocks
+resolution. Hold the same read lock through resolution and start, or resolve
+again and reject a changed snapshot. Do not accept client-supplied snapshots.
+Run `cargo test --locked -p iam-core flow::authentication` for concurrent
+reads, stale writes, inheritance and retirement. Durable revisions and
+multi-replica publication require a separate storage review.
