@@ -84,6 +84,11 @@ impl RealmRepository {
         if user.is_nil() {
             return Err(RepositoryError::InvalidId);
         }
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| RepositoryError::Internal)?;
         let result = sqlx::query(
             "UPDATE users SET state='disabled'
              WHERE realm_id=$1 AND id=$2 AND state='active'
@@ -91,9 +96,23 @@ impl RealmRepository {
         )
         .bind(scope.0)
         .bind(user)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|_| RepositoryError::Internal)?;
+        if result.rows_affected() == 1 {
+            // A second statement sees issuances committed before the user lock.
+            // Session issuers must lock and recheck the active user in their transaction.
+            sqlx::query(
+                "UPDATE auth_sessions SET revoked=true, version=version+1
+                 WHERE realm_id=$1 AND user_id=$2 AND NOT revoked",
+            )
+            .bind(scope.0)
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| RepositoryError::Internal)?;
+        }
+        tx.commit().await.map_err(|_| RepositoryError::Internal)?;
         Ok(result.rows_affected() == 1)
     }
 
@@ -333,6 +352,40 @@ mod tests {
             repo.disable_user(scope, Uuid::nil()).await,
             Err(RepositoryError::InvalidId)
         );
+        let sid = Uuid::new_v4();
+        let exhausted = Uuid::new_v4();
+        for (realm, session, version) in [
+            (east, sid, 0_i64),
+            (west, sid, 0),
+            (east, exhausted, i64::MAX),
+        ] {
+            sqlx::query("INSERT INTO auth_sessions
+                (realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at,version)
+                VALUES ($1,$2,$3,'web',now(),now(),600,now()+interval '1 hour',$4)")
+                .bind(realm).bind(session).bind(user).bind(version)
+                .execute(&repo.pool).await.unwrap();
+        }
+        // Force revocation to fail. Neither the user nor any session may change.
+        assert_eq!(
+            repo.disable_user(scope, user).await,
+            Err(RepositoryError::Internal)
+        );
+        assert!(second.eligible(scope, user, "web", uri).await.unwrap());
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM active_sessions WHERE realm_id=$1 AND user_id=$2",
+        )
+        .bind(east)
+        .bind(user)
+        .fetch_one(&second.pool)
+        .await
+        .unwrap();
+        assert_eq!(count, 2);
+        sqlx::query("DELETE FROM auth_sessions WHERE realm_id=$1 AND session_id=$2")
+            .bind(east)
+            .bind(exhausted)
+            .execute(&repo.pool)
+            .await
+            .unwrap();
         let pair = tokio::join!(
             repo.disable_user(scope, user),
             second.disable_user(scope, user)
@@ -370,6 +423,35 @@ mod tests {
             repo.create_user(scope, Uuid::new_v4(), "alice").await,
             Err(RepositoryError::Conflict)
         );
+        // A fixture reactivation must not restore old access. The same identifiers
+        // in another realm must retain their original session and version.
+        sqlx::query("UPDATE users SET state='active' WHERE realm_id=$1 AND id=$2")
+            .bind(east)
+            .bind(user)
+            .execute(&repo.pool)
+            .await
+            .unwrap();
+        for (realm, expected) in [(east, (true, 1_i64)), (west, (false, 0))] {
+            let actual: (bool, i64) = sqlx::query_as(
+                "SELECT revoked,version FROM auth_sessions WHERE realm_id=$1 AND session_id=$2",
+            )
+            .bind(realm)
+            .bind(sid)
+            .fetch_one(&second.pool)
+            .await
+            .unwrap();
+            assert_eq!(actual, expected);
+            let accepted: bool =
+                sqlx::query_scalar("SELECT change_session($1,$2,$3,'web',$4,false)")
+                    .bind(realm)
+                    .bind(sid)
+                    .bind(user)
+                    .bind(actual.1)
+                    .fetch_one(&second.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(accepted, realm == west);
+        }
         repo.disable(other, west, 0).await.unwrap().unwrap();
         assert!(!repo.disable_user(other, user).await.unwrap());
         assert_eq!(repo.deletion_block(other, user).await.unwrap(), None);
