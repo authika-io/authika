@@ -83,3 +83,14 @@ a code to another destination. Review callback ownership and forwarding
 behavior before approval. Production registration and native app callbacks
 remain blocked on identity, authorization and protocol review. This demo
 does not support custom schemes or dynamic loopback ports.
+
+## Refresh replay during concurrent requests (#95)
+
+The protocol suite synchronizes two requests using one synthetic refresh
+token in each realm. Exactly one rotates the credentials. The competing
+reuse must return a generic invalid grant and invalidate both generations
+while leaving an unrelated session usable. A client must serialize refresh
+operations and require fresh sign-in after a lost response and replay.
+Run `python3 tests/oidc.py` against the local demo or use the SDK integration
+workflow. The exercise covers one issuer process. Persistent token families
+and multi-replica serialization still require separate review.
