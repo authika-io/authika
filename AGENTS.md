@@ -9,6 +9,5 @@ Give future framework and language clients their own repositories. Keep
 server contracts, synthetic issuer fixtures and cross-client conformance
 tests here. Do not add new SDK implementations or package releases here.
 
-Existing sdk/ directories are transitional snapshots. Keep the current
-test coverage until CI can check out reviewed, pinned SDK revisions.
-Verify both realms and update consumer links before removing a snapshot.
+Review SDK changes before updating full commit IDs in tests/sdk.lock.
+Verify both realms and keep consumer links current when changing pins.

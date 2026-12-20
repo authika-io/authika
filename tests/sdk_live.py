@@ -1,5 +1,6 @@
 """Run from repository root with the synthetic issuer built locally."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,7 +26,7 @@ def exercise(command, realm):
     print(command[-1], realm, "passed")
 
 
-def run():
+def run(root):
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
     with subprocess.Popen(["target/debug/examples/oidc"]) as issuer:
@@ -41,17 +42,22 @@ def run():
             else:
                 raise TimeoutError("Issuer unavailable")
             test_flow()
-            subprocess.run(["node", "sdk/web/live.mjs"], timeout=45, check=True)
-            for name, command in [
-                ("node", ["node", "sdk/node/live.mjs"]),
-                ("python", [sys.executable, "-B", "sdk/python/live.py"]),
+            subprocess.run(["node", root / "js/live.mjs"], timeout=45, check=True)
+            java = root / "java/target"
+            repo = Path(os.environ.get("MAVEN_REPO_LOCAL", Path.home() / ".m2/repository"))
+            nimbus = repo / "com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.jar"
+            for command in [
+                ["node", root / "node/live.mjs"],
+                [sys.executable, "-B", root / "python/live.py"],
+                [root / "go/live"],
+                ["php", root / "php/tests/live.php"],
+                ["java", "-cp", f"{java}/classes:{java}/test-classes:{nimbus}", "io.authika.Live"],
             ]:
-                if Path("sdk", name).is_dir():
-                    for realm in ("east", "west"):
-                        exercise(command, realm)
+                for realm in ("east", "west"):
+                    exercise(command, realm)
         finally:
             issuer.terminate()
 
 
 if __name__ == "__main__":
-    run()
+    run(Path(sys.argv[1]).resolve())

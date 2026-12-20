@@ -32,3 +32,18 @@ Expect `ok`. Stop the server with Ctrl+C. See the [development guide](docs/devel
 for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
+
+## Standalone SDKs
+
+Choose the repository for your application. Each SDK includes its own setup instructions.
+
+| Runtime | Repository |
+| --- | --- |
+| Browser | [authika-js](https://github.com/authika-io/authika-js) |
+| Node.js | [authika-node](https://github.com/authika-io/authika-node) |
+| Python | [authika-python](https://github.com/authika-io/authika-python) |
+| Go | [authika-go](https://github.com/authika-io/authika-go) |
+| PHP | [authika-php](https://github.com/authika-io/authika-php) |
+| Java | [authika-java](https://github.com/authika-io/authika-java) |
+
+See the [integration instructions](docs/sdk-integration.md) to test all six against the synthetic issuer.
