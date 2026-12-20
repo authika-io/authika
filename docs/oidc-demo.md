@@ -24,6 +24,21 @@ realm selection and token lifetimes before merge. This tests a subset of
 OIDC. Persistent user and client administration, interactive authentication,
 consent, operational key rotation, abuse controls and conformance remain open.
 
+## Public client PKCE checks (#92)
+
+Generate a fresh verifier for every authorization and send its S256
+challenge without padding. Never place the verifier in the authorization
+URL. The issuer consumes the code on a parsed exchange with a missing,
+wrong or malformed verifier. A duplicate form field fails parsing before
+code lookup. Replay after successful exchange revokes that session. Start
+a new authorization after an uncertain exchange.
+
+Run `python3 tests/oidc.py` against the synthetic issuer to check both
+realms, including missing and duplicate fields, method downgrade, invalid
+challenge lengths, wrong proofs and replay. The existing concurrent exchange
+test requires exactly one successful redemption. The issuer does not keep
+a global database of past verifiers. Clients must generate fresh values.
+
 ## Local account lifecycle
 
 For trusted local use, start `cargo run --locked --example oidc -- --console`.
