@@ -17,23 +17,50 @@ internal and keep drafts and bindings out of logs.
    precede replacement. Invalid updates leave the active plan and revision
    intact. Two drafts based on the same revision cannot both succeed.
 3. Call `Catalog::start` with the verified interaction binding and deadline.
-   The flow retains an immutable reference to the current plan. A later
+   The flow retains its own resolved groups and version. A later
    publication affects only new interactions. Keep the interaction ID unique.
 4. Call `retire` with the expected active version. This advances the revision,
    invalidates pending drafts and blocks new starts until publication.
    An emergency shutdown also requires explicit cancellation of active flows.
 
-Versions are positive and can have gaps after retirement. Pinned plans live
-until the last referencing flow is dropped. Restart loses the catalog,
+Versions are positive and can have gaps after retirement. Resolved groups live
+until their flow is dropped. Restart loses the catalog,
 history and active interactions. Persist an atomic revision check and audit
 trail before using multiple processes. The concurrency test serializes two
 writers against the same in-memory catalog.
+
+## Conditional steps (#112)
+
+Use `Catalog::start_with_signals` for plans containing conditions. Plain
+`start` rejects these plans. Supply both new-device and elevated-risk
+flags from a trusted source bound to this realm, client and interaction.
+Deny the start if either signal is unavailable or stale. Never default an
+unknown signal to false. The model checks the binding but cannot establish
+the authenticity, freshness or accuracy of the flags.
+
+Replace the pre-alpha `applies` boolean with `when`, a list of 1–16
+predicate nodes. The last node supplies the result. For example,
+`[NewDevice, ElevatedRisk, Or(0, 1)]` adds the step if either flag is true.
+Only `And` and `Or` may reference other nodes. Each operand must index
+an earlier node, ruling out cycles and forward jumps. Publication validates
+even unused nodes. Evaluation uses a fixed array without recursion.
+
+A condition can add only its own step. Keep mandatory factors in separate
+`Required` rules. Conditional methods never satisfy the publication check
+for an unconditional primary method. The model cannot infer an external
+MFA mandate or prevent an authorized publisher from removing a rule.
+Recheck assurance policy before granting a session. Changing signals during
+a flow requires cancellation and a fresh interaction.
+
+The flow tests cover malformed graphs, missing or foreign signals and all
+four signal combinations on concurrent interactions with required password
+and MFA. Human security review is required before connecting a provider.
 
 ## Server responsibilities
 
 1. Resolve an active realm, client and interaction from trusted state. Pin a
    published, positive policy version and a monotonic deadline. Publish up to
-   64 rules. Conditional flags are fixed by the server at publication. Every executable path
+   64 rules. Conditions resolve once at start. Every executable path
    must include password, broker or passkey authentication.
 2. Keep the sole flow instance on the server. Read its current ticket and
    select the matching trusted authenticator. The browser cannot supply a
