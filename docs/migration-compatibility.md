@@ -67,6 +67,22 @@ reference blocks the entire proposal. A live adapter must load the trusted
 receipt and complete dependency graph itself and recheck them inside the
 transaction that performs removal. No live deletion occurs in these tests.
 
+## Scoped rollback simulation (#195)
+
+Pass the trusted realm separately from the creation receipt. For that realm,
+the receipt must contain exactly the keys still attributed to the requested
+run. The receipt and current records must agree on values, owners and positive
+integer revisions. The caller must supply a complete snapshot and external
+reference set. An unavailable set is never interpreted as an empty set.
+
+`simulate_rollback` validates the snapshot and returns a copy without the
+approved records. Independent previews of the same snapshot are repeatable.
+Retrying on the resulting snapshot fails because the receipt no longer
+matches. After a denial, reload trusted data and resolve references through
+review. Never edit a receipt to force a match. Keep snapshots out of logs.
+Run `python3 tests/migration_fixtures.py` for synthetic recovery checks.
+This model provides no live transaction or authorization service.
+
 ## Offline projection checker
 
 Run `python3 tools/migration/preview.py source.json target.json` with Python
