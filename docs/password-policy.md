@@ -63,3 +63,26 @@ Recheck assignments and revisions before commit. No client-specific
 password copies or candidate length metadata are needed. This model relies
 on the caller to provide the complete assignment set and enforce revisions.
 Run the password policy tests above for ordering, concurrency and failures.
+
+## History on replacement and recovery (#79)
+
+Use the same account history for authorized changes, resets and recovery.
+The proposed bound is one current credential and one to twelve prior entries.
+Load the complete ordered window from trusted storage. Never substitute a
+shorter window after a lookup failure. References are opaque UUIDs, never
+passwords or hashes. Keep them out of responses, telemetry and diagnostics.
+
+After authorization and policy checks, stage the exact candidate privately.
+For each reference the trusted verifier must validate ownership of both
+handles and compare the candidate using the stored credential's approved
+verification algorithm. Comparing hashes or UUIDs alone cannot detect
+reuse. A match or unavailable verifier rejects the entire transition.
+Discard rejected candidates. On success atomically commit the same staged
+credential, window and revision. Recheck authorization and account state
+at commit. Reload and revalidate on a revision conflict.
+
+Run `cargo test --locked -p iam-core password_policy::history` for synthetic
+comparisons, unavailable verification, scope denial and competing updates.
+This domain model does not implement credential storage or hashing. Security
+review of verification cost, retention, storage and all writer paths is
+required before activation.
