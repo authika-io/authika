@@ -94,3 +94,19 @@ operations and require fresh sign-in after a lost response and replay.
 Run `python3 tests/oidc.py` against the local demo or use the SDK integration
 workflow. The exercise covers one issuer process. Persistent token families
 and multi-replica serialization still require separate review.
+
+## Realm discovery and availability (#90)
+
+Use `disable east realm` in the optional local console to disable the whole
+east fixture. Its endpoints, including discovery and public keys, return
+an empty 404 for new requests. West stays available. A request already
+admitted may finish. Disabling a realm clears outstanding grants under
+the issuer lock. Use `enable east realm` to restore availability. This
+does not restore grants or enable independently disabled principals.
+The synthetic issuer advertises only the openid scope. Issuer and
+endpoint URLs use the fixed loopback origin regardless of host headers.
+
+Run `cargo test --locked --example oidc` to check invalid realm paths,
+concurrent requests, foreign host headers and revocation on disablement.
+The trusted terminal controls synthetic fixtures only. Dynamic issuer
+registration and administrative authorization remain outside the demo.
