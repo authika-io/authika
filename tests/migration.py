@@ -133,6 +133,48 @@ class Command(unittest.TestCase):
     export = dict(id="east", realm="east", enabled=True, users=[kc_user], clients=[kc_client])
     registration = dict(kind="client", realm="east", id="2", value=kc_client["redirectUris"][0])
 
+    def test_reconcile_equal_counts_detect_substitution_and_broken_link(self):
+        role = dict(realm="east", kind="role", id="PrivateRole", value="2")
+        source = self.source | dict(rows=[self.user, self.registration, role])
+        target = self.target | dict(clients=[self.registration], observed=[
+            self.user | dict(value="Changed"), self.registration | dict(id="3"), role,
+        ])
+        for _ in range(2):
+            report = self.invoke(1, source, target, "--reconcile", "east")
+            self.assertEqual(report, {
+                "records": 3, "errors": ["reconciliation mismatch"],
+                "differences": dict(missing=1, extra=1, conflicting=1),
+                "by_kind": {
+                    "user": dict(expected=1, observed=1, missing=0, extra=0, conflicting=1),
+                    "client": dict(expected=1, observed=1, missing=1, extra=1, conflicting=0),
+                    "role": dict(expected=1, observed=1, missing=0, extra=0,
+                                 conflicting=0, unresolved_clients=1),
+                },
+            })
+        target["observed"] = source["rows"][::-1]
+        grouped = self.invoke(0, source, target, "--reconcile", "east")["by_kind"]
+        self.assertEqual(grouped["role"]["unresolved_clients"], 0)
+
+    def test_reconcile_requires_complete_scoped_inputs(self):
+        target = self.target | dict(observed=[self.user])
+        foreign = self.user | dict(realm="west")
+        for source, current in [
+            (self.source, self.target),
+            (self.source, target | dict(observed=[self.user, self.user])),
+            (self.source, target | dict(observed=[foreign])),
+            (self.source, target | dict(clients=[self.registration | dict(realm="west")])),
+            (self.source | dict(rows=[foreign]), target),
+            (self.source, b'{"PrivateUser":'),
+        ]:
+            self.assertEqual(self.invoke(2, source, current, "--reconcile", "east"),
+                             {"errors": ["invalid or unreadable projection"]})
+        stale = self.invoke(1, self.source, target | dict(snapshot=4), "--reconcile", "east")
+        self.assertEqual(stale, {"records": 1, "errors": ["stale"]})
+        missing = subprocess.run([sys.executable, SCRIPT, "--reconcile", "east",
+                                  SCRIPT.parent / "PrivateUser", SCRIPT], capture_output=True)
+        self.assertEqual((missing.returncode, missing.stderr), (2, b""))
+        self.assertEqual(json.loads(missing.stdout), {"errors": ["invalid or unreadable projection"]})
+
     def test_keycloak_discovery_uses_existing_checks(self):
         target = self.target | dict(clients=[self.registration], observed=[self.user, self.registration])
         report = self.invoke(0, self.export, target, "--keycloak", "3")
