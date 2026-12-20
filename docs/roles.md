@@ -24,3 +24,30 @@ discards assignments. Durable storage requires unique scoped keys, transactional
 checks of current authority and revocation, and isolation tests across replicas.
 This model has no HTTP endpoint, token projection or persistence. Require human
 authorization review and applicable ADR approval before runtime integration.
+
+## Groups and inherited roles (#86)
+
+Provision a single `roles::groups::Directory` for one realm and one manager
+using existing `Role` instances. Every role must already belong to that manager.
+The directory takes ownership of those roles and preserves direct assignments.
+Require current authority over all supplied roles and all groups before each
+mutation. Adding a parent can grant any role held by its ancestors. Never
+split a directory across independent managers or let users join it themselves.
+
+1. Create groups with nonzero realm-scoped IDs. Unknown groups fail closed.
+2. Use `set_member` to add active users and `set_role` for registered role keys.
+3. Link a child to a parent with `set_parent`. Self-links and cycles fail
+   before mutation. The child inherits grants from every reachable parent.
+4. Evaluate effective assignments through `Directory::contains`. Removing a
+   membership, parent or grant affects the next evaluation. Other paths and
+   direct assignments remain valid. Manage direct assignments with `set_direct`.
+
+The model limits a directory to 256 groups and visits each ancestor at most
+once. Serialize validation and updates under one exclusive lock. Deny access
+on lock failure. No durable storage or cross-process synchronization exists.
+Role management, subject status, audit, membership quotas and revocation
+across replicas need independent review before runtime integration.
+
+Run `cargo test --locked -p iam-core --lib roles::` for synthetic checks of
+isolation, duplicate grants, competing parent links, indirect cycles, denied
+self-assignment, redacted errors and revocation across multiple paths.

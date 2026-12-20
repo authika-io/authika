@@ -4,6 +4,8 @@ use crate::organization::RealmUser;
 use std::collections::HashSet;
 use uuid::Uuid;
 
+pub mod groups;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     Realm,
