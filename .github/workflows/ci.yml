@@ -29,6 +29,7 @@ jobs:
       - run: python3 tests/compatibility.py
       - run: python3 tests/migration_fixtures.py
       - run: python3 tests/checkpoints.py
+      - run: python3 tests/migration_cli.py
       - run: python3 tests/conflicts.py
       - run: python3 tests/flows.py
       - run: python3 tests/doctor.py

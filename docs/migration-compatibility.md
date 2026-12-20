@@ -279,3 +279,40 @@ access and obtain authorized, complete snapshots. Live reconciliation,
 cutover and target writes require independent migration and security review.
 Run `python3 tests/migration.py` for repeated comparisons, substitutions,
 broken references, stale or absent inputs, scope mismatch and redaction.
+
+## Offline migration CLI (#201)
+
+Use Python 3.11+ from the repository root with synthetic Keycloak fixtures.
+Run as an authorized operator with a trusted, private local directory. The
+realm argument limits scope. It cannot grant permissions. The CLI has no
+network client or target write mode.
+
+```bash
+fixtures=tests/fixtures/migration
+job=$(mktemp -d)
+cli=(python3 -B -m tools.migration.cli)
+inputs=(east "$fixtures/keycloak-east.json" "$fixtures/target-east.json" --snapshot 7)
+"${cli[@]}" discover east "$fixtures/keycloak-east.json"
+"${cli[@]}" dry-run "${inputs[@]}"
+```
+
+Check the export, target, snapshot and record count before copying the
+returned plan ID into the approval prompt. The ID binds the full parsed
+inputs and realm to this counting job. Treat it as sensitive metadata.
+It records explicit confirmation and does not authenticate a reviewer.
+
+```bash
+read -r -p "Reviewed plan ID: " plan
+"${cli[@]}" start "${inputs[@]}" --ledger "$job/counts.db" --approve "$plan"
+"${cli[@]}" resume "${inputs[@]}" --ledger "$job/counts.db" --expected 0 --batch-size 1
+"${cli[@]}" resume "${inputs[@]}" --ledger "$job/counts.db" --expected 1
+```
+
+Each resume commits at most one batch. Use the returned committed count
+as the next expected cursor. After interruption retry the same cursor.
+A replay returns current progress. Stop when committed equals total.
+A changed input requires a new review and a fresh ledger. Never use an
+untrusted ledger. Exit 1 indicates refusal or unavailable input and exit
+2 indicates invalid arguments. Run `python3 tests/migration_cli.py` for
+recovery, concurrent replay, redaction and approval checks. Applying any
+migration still requires a reviewed target contract and authorization.

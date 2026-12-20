@@ -5,7 +5,7 @@ import hashlib
 import json
 import sqlite3
 
-from .preview import load, preview, rows
+from .preview import discover, load, load_object, preview, rows
 
 
 @dataclass(frozen=True)
@@ -14,14 +14,23 @@ class Progress:
     total: int
 
 
-def _projection(source, target, realm):
-    source, target = load(source), load(target)
+def validated_projection(source, target, realm, snapshot=None):
+    target = load(target)
+    if snapshot is None:
+        source = load(source)
+        inputs = ["count-v1", realm, source, target]
+    else:
+        if type(snapshot) is not int or not 0 <= snapshot < 2**63:
+            raise ValueError("invalid snapshot")
+        export = load_object(source)
+        source = discover(export, snapshot)
+        inputs = ["keycloak-count-v1", realm, snapshot, export, target]
     if preview(source, target)["errors"]:
         raise ValueError("blocked preview")
     for group in (source["rows"], target["clients"], target.get("observed", [])):
         if any(scope != realm for scope, *_ in rows(group)):
             raise ValueError("outside authorized realm")
-    data = json.dumps(["count-v1", realm, source, target], sort_keys=True)
+    data = json.dumps(inputs, sort_keys=True)
     return hashlib.sha256(data.encode()).digest(), source["rows"]
 
 
@@ -34,10 +43,12 @@ def _transaction(path):
             yield db
 
 
-def start(path, source, target, realm):
+def start(path, source, target, realm, *, snapshot=None, approval=None):
     """Provision one new ledger under a trusted private directory."""
     try:
-        fingerprint, items = _projection(source, target, realm)
+        fingerprint, items = validated_projection(source, target, realm, snapshot)
+        if snapshot is not None and approval != fingerprint.hex():
+            raise ValueError("review required")
         path.touch(mode=0o600, exist_ok=False)
         with _transaction(path) as db:
             db.execute("CREATE TABLE job (fingerprint BLOB NOT NULL, cursor INTEGER NOT NULL)")
@@ -50,13 +61,13 @@ def start(path, source, target, realm):
         raise ValueError("cannot start preview") from None
 
 
-def resume(path, source, target, realm, expected, batch_size=100):
+def resume(path, source, target, realm, expected, batch_size=100, *, snapshot=None):
     """Commit one count batch or return the current cursor on a replay."""
     if (type(expected) is not int or expected < 0 or type(batch_size) is not int
             or not 1 <= batch_size <= 10000):
         raise ValueError("invalid batch")
     try:
-        fingerprint, items = _projection(source, target, realm)
+        fingerprint, items = validated_projection(source, target, realm, snapshot)
         with _transaction(path) as db:
             jobs = db.execute("SELECT fingerprint, cursor FROM job").fetchmany(2)
             if len(jobs) != 1 or jobs[0][0] != fingerprint:
