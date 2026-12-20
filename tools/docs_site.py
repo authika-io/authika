@@ -28,7 +28,7 @@ for section, names in {
     "Design": ["flow-engine"],
     "Storage": ["identity-storage", "migrations", "user-search"],
     "Security": ["security/provenance", "security/sbom", "security/incident-response"],
-    "Delivery": ["benchmarks", "testing", "api-deprecation"],
+    "Delivery": ["benchmarks", "testing", "api-deprecation", "backward-compatibility"],
 }.items():
     for name in names:
         if (ROOT / "docs" / (name + ".md")).is_file():
