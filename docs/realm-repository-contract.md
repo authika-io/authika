@@ -46,3 +46,31 @@ checks the creation round trip, concurrent duplicate inserts, competing
 disables and reactivations, active lookup before and after each transition,
 cross-realm rejection, rollback, stale and repeated requests, overflow in
 both states and a closed pool.
+
+## Versioned settings (#67)
+
+The [settings model](../crates/iam-core/src/realm/settings.rs) holds an
+independent policy revision for each realm. Provision it once at revision
+zero. Read the revision and values together. An authorized administrator
+submits all three values with the revision they read. Accept password minima
+under PasswordPolicy and idle and absolute limits under SessionPolicy.
+Both durations must also be exact whole seconds representable as positive
+signed 32-bit integers. This storage bound is a proposal pending review.
+
+A successful replacement increments the signed 64-bit revision once, even
+for unchanged values. A stale revision requires a fresh read and a new
+decision. Deny foreign and disabled contexts before disclosing a conflict.
+Validation errors and exhaustion leave the old policy intact. On exhaustion
+stop writes and arrange a reviewed migration. Never reset a live revision.
+The model carries no secrets and errors contain no submitted values.
+
+Run `cargo test --locked -p iam-core realm::settings` for invalid limits,
+scope and lifecycle denials, counter exhaustion and two simultaneous
+editors racing on revision zero. Exactly one editor may commit.
+
+This domain model requires a single authoritative instance under exclusive
+access. A trusted service must authorize the operation and resolve the
+current realm state under the same lock as the update. A UUID alone grants
+no access. PostgreSQL transactions, audit events, session invalidation and
+administrative endpoints remain blocked on persistence and authorization
+review. No active authentication policy changes in this patch.
