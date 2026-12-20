@@ -95,3 +95,39 @@ successful compare-and-swap before committing any side effect. A monotonic
 process deadline cannot be serialized for restart. Obtain human approval of
 identity persistence, authorization, protocol and credential decisions before
 runtime integration.
+
+## Realm authentication configuration (#113)
+
+Provision one server-owned `flow::authentication::RealmAuthentication` per
+realm. Resolve the administrator, active realm, approved provider records and
+catalogs from trusted state. Never accept those records or identity assertions
+from an HTTP client. Use a single lock or transaction for these reads and
+publication. A failed read must deny access.
+
+Call `publish` with expected revision zero initially and the returned revision
+on each replacement. Submit the full list of client catalogs and their exact
+active versions. A missing client loses access on replacement. Foreign,
+duplicated, retired or stale entries cannot replace a working configuration.
+Updating a catalog blocks new starts for that client until reapproval, even
+if another catalog has the same numeric version.
+
+- `Minimum::Primary` requires unconditional password, broker or passkey
+  authentication. An alternative group must guarantee a primary on every path.
+- `Minimum::MultiFactor` also requires a later unconditional MFA step.
+  Conditional factors and fallbacks cannot meet the floor. The trusted adapter
+  must still establish factor independence and verify proofs.
+- Allow at most 64 distinct active provider IDs from this realm. Any broker
+  rule requires a nonempty allowlist, including optional and fallback rules.
+  At start, supply one current provider for all resolved broker steps, or none
+  if no broker step resolved. Recheck `Flow::provider` against the binding and
+  current provider status before using that adapter.
+
+Start configured flows through `RealmAuthentication::start` exclusively.
+The raw catalog methods test individual plans without realm checks. Already
+started flows retain their resolved steps and provider. Cancel them explicitly
+on emergency changes. No persistence or runtime route is enabled. Require
+human security review of identity, authorization, protocols and credentials
+before connecting this model to an issuer.
+
+Run `cargo test --locked -p iam-core --lib flow::` for policy validation,
+scope denial, opaque errors, stale versions and competing updates.

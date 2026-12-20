@@ -3,6 +3,8 @@
 use std::{fmt, time::Instant};
 use uuid::Uuid;
 
+pub mod authentication;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Binding {
     pub realm: Uuid,
@@ -127,15 +129,18 @@ struct Plan {
 }
 
 impl Plan {
+    fn primary(step: &Step) -> bool {
+        matches!(step, Step::Password | Step::Broker | Step::Passkey)
+    }
+
     fn validate(version: u64, rules: Vec<Rule>) -> Result<Self, Error> {
         if rules.len() > 64 {
             return Err(Error::InvalidPlan);
         }
-        let primary = |step: &Step| matches!(step, Step::Password | Step::Broker | Step::Passkey);
         let mut guaranteed = false;
         for rule in &rules {
             match rule {
-                Rule::Required(step) => guaranteed |= primary(step),
+                Rule::Required(step) => guaranteed |= Self::primary(step),
                 Rule::Conditional { when, .. } => {
                     if !(1..=MAX_NODES).contains(&when.len()) || when.iter().enumerate().any(|(i,node)|
                         matches!(*node, Predicate::And(a,b) | Predicate::Or(a,b) if a >= i || b >= i)
@@ -149,7 +154,7 @@ impl Plan {
                     {
                         return Err(Error::InvalidPlan);
                     }
-                    guaranteed |= steps.iter().all(primary);
+                    guaranteed |= steps.iter().all(Self::primary);
                 }
             }
         }
@@ -260,6 +265,7 @@ impl Catalog {
         let groups = plan.resolve(signals)?;
         Ok(Flow {
             binding,
+            provider: None,
             deadline,
             version: plan.version,
             group: 0,
@@ -274,6 +280,7 @@ impl Catalog {
 /// access and the ticket returned by the immediately preceding transition.
 pub struct Flow {
     binding: Binding,
+    provider: Option<Uuid>,
     version: u64,
     groups: Vec<Vec<Step>>,
     deadline: Instant,
@@ -283,6 +290,14 @@ pub struct Flow {
 }
 
 impl Flow {
+    /// Broker chosen by the trusted realm policy at start.
+    pub fn provider(&self, binding: Binding) -> Result<Option<Uuid>, Error> {
+        if binding != self.binding {
+            return Err(Error::Rejected);
+        }
+        Ok(self.provider)
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }
