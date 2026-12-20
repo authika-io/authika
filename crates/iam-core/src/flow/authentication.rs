@@ -86,8 +86,20 @@ impl ClientOverride {
     }
 }
 
+/// Compare only within trusted server code. Do not serialize catalog IDs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct EffectivePolicy {
+    generation: Uuid,
+    catalog: Uuid,
+    pub realm_revision: u64,
+    pub flow_version: u64,
+    pub minimum: Minimum,
+    pub presentation: Presentation,
+}
+
 /// One authoritative instance per realm. No configuration means no starts.
 pub struct RealmAuthentication {
+    generation: Uuid,
     realm: Uuid,
     administrator: Uuid,
     revision: u64,
@@ -104,6 +116,7 @@ impl RealmAuthentication {
             return Err(Error::Rejected);
         }
         Ok(Self {
+            generation: Uuid::new_v4(),
             realm,
             administrator,
             revision: 0,
@@ -208,11 +221,12 @@ impl RealmAuthentication {
         Ok(next)
     }
 
-    pub fn presentation(
+    /// Resolve once under the same read lock used to start the interaction.
+    pub fn effective(
         &self,
         state: RealmState,
         catalog: &Catalog,
-    ) -> Result<Presentation, Error> {
+    ) -> Result<EffectivePolicy, Error> {
         let client = catalog.owner.client;
         if state.require_active().is_err()
             || catalog.owner.realm != self.realm
@@ -220,10 +234,34 @@ impl RealmAuthentication {
         {
             return Err(Error::Rejected);
         }
-        Ok(self
+        let plan = catalog.active.as_ref().ok_or(Error::Rejected)?;
+        let rule = self
             .overrides
             .get(&client)
-            .map_or(Presentation::Standard, |v| v.presentation))
+            .copied()
+            .unwrap_or(ClientOverride {
+                minimum: self.minimum,
+                presentation: Presentation::Standard,
+            });
+        if !rule.accepts(self.minimum, plan) {
+            return Err(Error::InvalidPlan);
+        }
+        Ok(EffectivePolicy {
+            generation: self.generation,
+            catalog: catalog.id,
+            realm_revision: self.revision,
+            flow_version: plan.version,
+            minimum: rule.minimum,
+            presentation: rule.presentation,
+        })
+    }
+
+    pub fn presentation(
+        &self,
+        state: RealmState,
+        catalog: &Catalog,
+    ) -> Result<Presentation, Error> {
+        Ok(self.effective(state, catalog)?.presentation)
     }
 
     pub fn start(
@@ -235,12 +273,7 @@ impl RealmAuthentication {
         signals: Option<Signals>,
         provider: Option<Provider>,
     ) -> Result<Flow, Error> {
-        if state.require_active().is_err()
-            || binding.realm != self.realm
-            || self.pins.get(&binding.client) != Some(&(catalog.id, catalog.revision))
-        {
-            return Err(Error::Rejected);
-        }
+        self.effective(state, catalog)?;
         let mut flow = catalog.begin(binding, deadline, signals)?;
         let broker = flow
             .groups
@@ -601,5 +634,52 @@ mod tests {
             auth.presentation(Active, &strong),
             Ok(Presentation::Standard)
         );
+    }
+
+    #[test]
+    fn effective_snapshot_tracks_both_revisions_and_rejects_retirement() {
+        let mut auth = realm();
+        let mut c = catalog(OWNER, vec![Required(Password), Required(Mfa)]);
+        let floor = || Policy {
+            minimum: Minimum::Primary,
+            providers: vec![],
+        };
+        assert!(auth.effective(Active, &c).is_err());
+        auth.publish(EAST, Active, OWNER.principal, 0, floor(), &[(&c, 1)])
+            .unwrap();
+        let before = auth.effective(Active, &c).unwrap();
+        assert!(before.minimum == Minimum::Primary);
+        assert!(before.presentation == Presentation::Standard);
+        assert!(auth.effective(Disabled, &c).is_err());
+        let rule = ClientOverride {
+            minimum: Minimum::MultiFactor,
+            presentation: Presentation::Compact,
+        };
+        auth.set_override(Active, OWNER.principal, 1, &c, Some(rule))
+            .unwrap();
+        let after = auth.effective(Active, &c).unwrap();
+        assert!(before != after && after.minimum == Minimum::MultiFactor);
+        assert_eq!((after.realm_revision, after.flow_version), (2, 1));
+        assert!(auth
+            .set_override(Active, OWNER.principal, 1, &c, None)
+            .is_err());
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| assert!(auth.effective(Active, &c).unwrap() == after));
+            }
+        });
+        let draft = c
+            .draft(OWNER, vec![Required(Password), Required(Mfa)])
+            .unwrap();
+        c.publish(OWNER, draft).unwrap();
+        assert!(auth.effective(Active, &c).is_err());
+        auth.publish(EAST, Active, OWNER.principal, 2, floor(), &[(&c, 2)])
+            .unwrap();
+        let updated = auth.effective(Active, &c).unwrap();
+        assert_eq!((updated.realm_revision, updated.flow_version), (3, 2));
+        assert!(updated.minimum == Minimum::MultiFactor);
+        c.retire(OWNER, 2).unwrap();
+        assert!(auth.effective(Active, &c).is_err());
+        assert!(start(&auth, &c, None).is_err());
     }
 }
