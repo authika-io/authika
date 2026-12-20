@@ -32,11 +32,10 @@ pub struct Policy {
 impl Policy {
     fn accepts(&self, plan: &Plan) -> bool {
         let mut primary = false;
-        let mut multi = false;
+
         for rule in &plan.rules {
             let broker = match rule {
                 Rule::Required(step) => {
-                    multi |= primary && *step == Step::Mfa;
                     primary |= Plan::primary(step);
                     *step == Step::Broker
                 }
@@ -50,7 +49,40 @@ impl Policy {
                 return false;
             }
         }
-        primary && (self.minimum == Minimum::Primary || multi)
+        primary && (self.minimum == Minimum::Primary || Self::requires_mfa(plan))
+    }
+
+    fn requires_mfa(plan: &Plan) -> bool {
+        let mut primary = false;
+        for rule in &plan.rules {
+            match rule {
+                Rule::Required(Step::Mfa) if primary => return true,
+                Rule::Required(step) => primary |= Plan::primary(step),
+                Rule::Alternatives(steps) => primary |= steps.iter().all(Plan::primary),
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+/// Only built-in layouts are configurable. Neither can hide required steps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Presentation {
+    Standard,
+    Compact,
+}
+
+#[derive(Clone, Copy)]
+pub struct ClientOverride {
+    pub minimum: Minimum,
+    pub presentation: Presentation,
+}
+
+impl ClientOverride {
+    fn accepts(self, floor: Minimum, plan: &Plan) -> bool {
+        (floor == Minimum::Primary || self.minimum == Minimum::MultiFactor)
+            && (self.minimum == Minimum::Primary || Policy::requires_mfa(plan))
     }
 }
 
@@ -60,6 +92,8 @@ pub struct RealmAuthentication {
     administrator: Uuid,
     revision: u64,
     providers: Vec<Uuid>,
+    minimum: Minimum,
+    overrides: HashMap<Uuid, ClientOverride>,
     // Client -> (catalog identity, approved active version).
     pins: HashMap<Uuid, (Uuid, u64)>,
 }
@@ -74,6 +108,8 @@ impl RealmAuthentication {
             administrator,
             revision: 0,
             providers: Vec::new(),
+            minimum: Minimum::Primary,
+            overrides: HashMap::new(),
             pins: HashMap::new(),
         })
     }
@@ -114,6 +150,10 @@ impl RealmAuthentication {
             let plan = catalog.active.as_ref().ok_or(Error::Rejected)?;
             if plan.version != version
                 || !policy.accepts(plan)
+                || self
+                    .overrides
+                    .get(&catalog.owner.client)
+                    .is_some_and(|rule| !rule.accepts(policy.minimum, plan))
                 || pins
                     .insert(catalog.owner.client, (catalog.id, version))
                     .is_some()
@@ -121,10 +161,69 @@ impl RealmAuthentication {
                 return Err(Error::InvalidPlan);
             }
         }
+        if self
+            .overrides
+            .keys()
+            .any(|client| !pins.contains_key(client))
+        {
+            return Err(Error::InvalidPlan);
+        }
+        self.minimum = policy.minimum;
         self.pins = pins;
         self.providers = providers;
         self.revision = next;
         Ok(next)
+    }
+
+    /// Revalidate the exact published client catalog under the realm revision.
+    pub fn set_override(
+        &mut self,
+        state: RealmState,
+        actor: Uuid,
+        expected: u64,
+        catalog: &Catalog,
+        rule: Option<ClientOverride>,
+    ) -> Result<u64, Error> {
+        let client = catalog.owner.client;
+        if state.require_active().is_err()
+            || actor != self.administrator
+            || expected != self.revision
+            || catalog.owner.realm != self.realm
+            || self.pins.get(&client) != Some(&(catalog.id, catalog.revision))
+        {
+            return Err(Error::Rejected);
+        }
+        let next = expected.checked_add(1).ok_or(Error::Rejected)?;
+        let plan = catalog.active.as_ref().ok_or(Error::Rejected)?;
+        match rule {
+            Some(value) if !value.accepts(self.minimum, plan) => return Err(Error::InvalidPlan),
+            Some(value) => {
+                self.overrides.insert(client, value);
+            }
+            None => {
+                self.overrides.remove(&client);
+            }
+        }
+        self.revision = next;
+        Ok(next)
+    }
+
+    pub fn presentation(
+        &self,
+        state: RealmState,
+        catalog: &Catalog,
+    ) -> Result<Presentation, Error> {
+        let client = catalog.owner.client;
+        if state.require_active().is_err()
+            || catalog.owner.realm != self.realm
+            || self.pins.get(&client) != Some(&(catalog.id, catalog.revision))
+        {
+            return Err(Error::Rejected);
+        }
+        Ok(self
+            .overrides
+            .get(&client)
+            .map_or(Presentation::Standard, |v| v.presentation))
     }
 
     pub fn start(
@@ -392,5 +491,115 @@ mod tests {
             assert!(results.contains(&Ok(1)));
             assert!(results.contains(&Err(Error::Rejected)));
         });
+    }
+
+    #[test]
+    fn client_override_cannot_be_bypassed_by_republication() {
+        let mut auth = realm();
+        let strong = catalog(OWNER, vec![Required(Password), Required(Mfa)]);
+        let weak = catalog(OWNER, vec![Required(Password)]);
+
+        let base = || Policy {
+            minimum: Minimum::Primary,
+            providers: vec![],
+        };
+        let rule = ClientOverride {
+            minimum: Minimum::MultiFactor,
+            presentation: Presentation::Compact,
+        };
+        auth.publish(EAST, Active, OWNER.principal, 0, base(), &[(&weak, 1)])
+            .unwrap();
+        assert_eq!(
+            auth.set_override(Active, OWNER.principal, 1, &weak, Some(rule)),
+            Err(Error::InvalidPlan)
+        );
+        auth.publish(EAST, Active, OWNER.principal, 1, base(), &[(&strong, 1)])
+            .unwrap();
+        assert_eq!(
+            auth.set_override(Active, OWNER.principal, 2, &strong, Some(rule)),
+            Ok(3)
+        );
+        assert_eq!(
+            auth.publish(EAST, Active, OWNER.principal, 3, base(), &[(&weak, 1)]),
+            Err(Error::InvalidPlan)
+        );
+        let other = catalog(
+            Publisher {
+                client: Uuid::from_u128(12),
+                ..OWNER
+            },
+            vec![Required(Password)],
+        );
+        assert_eq!(
+            auth.publish(EAST, Active, OWNER.principal, 3, base(), &[(&other, 1)]),
+            Err(Error::InvalidPlan)
+        );
+        assert_eq!(
+            auth.presentation(Active, &strong),
+            Ok(Presentation::Compact)
+        );
+        assert_eq!(auth.presentation(Active, &weak), Err(Error::Rejected));
+        assert!(start(&auth, &strong, None).is_ok());
+    }
+
+    #[test]
+    fn override_checks_scope_actor_floor_and_competing_edits() {
+        let mut auth = realm();
+        let strong = catalog(OWNER, vec![Required(Password), Required(Mfa)]);
+        let foreign = catalog(
+            Publisher {
+                realm: WEST,
+                ..OWNER
+            },
+            vec![Required(Password)],
+        );
+        auth.publish(EAST, Active, OWNER.principal, 0, strict(), &[(&strong, 1)])
+            .unwrap();
+        let weak = ClientOverride {
+            minimum: Minimum::Primary,
+            presentation: Presentation::Compact,
+        };
+        assert_eq!(
+            auth.set_override(Active, OWNER.principal, 1, &strong, Some(weak)),
+            Err(Error::InvalidPlan)
+        );
+        for (state, actor, c) in [
+            (Disabled, OWNER.principal, &strong),
+            (Active, WEST, &strong),
+            (Active, OWNER.principal, &foreign),
+        ] {
+            assert_eq!(
+                auth.set_override(state, actor, 1, c, None),
+                Err(Error::Rejected)
+            );
+        }
+        let shared = Mutex::new(auth);
+        thread::scope(|s| {
+            let edit = || {
+                shared.lock().unwrap().set_override(
+                    Active,
+                    OWNER.principal,
+                    1,
+                    &strong,
+                    Some(ClientOverride {
+                        minimum: Minimum::MultiFactor,
+                        ..weak
+                    }),
+                )
+            };
+            let a = s.spawn(edit);
+            let b = s.spawn(edit);
+            let results = [a.join().unwrap(), b.join().unwrap()];
+            assert!(results.contains(&Ok(2)) && results.contains(&Err(Error::Rejected)));
+        });
+        let mut auth = shared.into_inner().unwrap();
+        assert_eq!(
+            auth.set_override(Active, OWNER.principal, 2, &strong, None),
+            Ok(3)
+        );
+        assert_eq!(
+            auth.presentation(Active, &strong),
+            Ok(Presentation::Standard)
+        );
     }
 }

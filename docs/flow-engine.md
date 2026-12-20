@@ -131,3 +131,21 @@ before connecting this model to an issuer.
 
 Run `cargo test --locked -p iam-core --lib flow::` for policy validation,
 scope denial, opaque errors, stale versions and competing updates.
+
+## Client overrides (#114)
+
+After publishing a catalog that already meets the desired assurance level,
+the realm administrator can use `set_override` with the exact current revision.
+A stricter minimum makes mandatory MFA after primary authentication a condition
+of future publications. A conditional factor cannot satisfy this requirement.
+An override cannot relax the realm floor. To remove an overridden client,
+explicitly reset its override to inheritance before omitting its catalog.
+Every edit advances the shared revision. A stale writer must reload and retry.
+
+Only the standard and compact built-in layout choices are accepted. Consumers
+must render the same required steps for either choice. The model accepts no
+custom scripts, destinations or templates. Authentication and presentation
+must use the same verified catalog and realm snapshot. Runtime UI integration,
+administrator authorization and durable updates require human review.
+Run `cargo test --locked -p iam-core flow::authentication` for policy changes,
+scope rejection, concurrent edits and attempted downgrades.
