@@ -21,9 +21,9 @@ pub enum Comparison {
 
 pub struct History {
     account: Account,
-    revision: u64,
+    pub(super) revision: u64,
     limit: usize,
-    entries: VecDeque<Uuid>,
+    pub(super) entries: VecDeque<Uuid>,
 }
 
 impl History {

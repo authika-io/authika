@@ -41,7 +41,7 @@ Run `cargo test --locked -p iam-core password_policy::tests`. Synthetic tests
 cover length boundaries, cross-realm and disabled realms, competing client
 minima, screening failures and redacted errors.
 
-This is an isolated policy check. Credential writers, authorization, a
+Runtime credential writers, authorization, a
 reviewed Unicode normalization strategy, a maintained blocklist and secure
 storage are pending. Require human security review and integration tests
 covering every writer and concurrent policy changes before runtime use.
@@ -83,6 +83,23 @@ at commit. Reload and revalidate on a revision conflict.
 
 Run `cargo test --locked -p iam-core password_policy::history` for synthetic
 comparisons, unavailable verification, scope denial and competing updates.
-This domain model does not implement credential storage or hashing. Security
-review of verification cost, retention, storage and all writer paths is
-required before activation.
+
+## In-memory password verification (#77)
+
+The optional Credential adapter uses RustCrypto Argon2id v19. Each new
+verifier uses a fresh 16-byte OS salt, a 32-byte digest, one lane, 32 MiB
+and three passes. The only other accepted profile uses 19 MiB and two
+passes. A successful match upgrades that profile without advancing the
+password history. These costs are proposed for review and benchmarking.
+
+Only an authorized caller may supply account identity, active realm state,
+screening results and recovery approval. Changes check the current and
+retained verifiers. Budget for one new hash plus a verification per entry
+on a bounded blocking worker with rate limiting. Keep passwords and PHC
+strings out of logs, errors and telemetry.
+
+Run `cargo test --locked -p iam-core password_policy::credential` for
+synthetic verification, salt uniqueness, upgrade, redaction, scope and
+history checks. No login handler or durable store uses this adapter.
+Human security review of costs, persistence, authorization and concurrent
+writers is required before runtime use.
