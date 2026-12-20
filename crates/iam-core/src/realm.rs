@@ -1,5 +1,6 @@
 //! Pure realm domain model. No transport, persistence or authorization adapter.
 
+pub mod settings;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RealmSlug(String);
 
