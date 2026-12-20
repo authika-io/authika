@@ -29,3 +29,28 @@ requires transaction coordination and revocation when disabling identities.
 Restrict writes to reviewed operations and deny updates of identity keys
 through database grants before exposing a service. Review grants, tenant
 isolation and rollback procedures before deployment.
+
+## Client registration (#81)
+
+Use `postgres::clients::PublicClient::parse` with the target realm UUID,
+explicit type and canonical identifier. The only supported type in this
+schema is exactly `public`. Reject unknown and confidential types. Never
+fall back to public registration when parsing fails. No credentials enter
+the model. A trusted service must authorize the administrator separately
+and pass a verified `RealmScope` to `RealmRepository::register_client`.
+The public-only convenience method derives its target from that scope.
+
+Foreign targets, missing realms and disabled realms yield `Unavailable`.
+The existing single SQL statement registers the client and callback
+atomically. An invalid callback rolls back the insert. Competing registrations
+for the same key produce one success and one conflict. Do not retry a
+conflict as an update. Database errors expose no SQL or input values.
+
+Run `cargo test --locked -p iam-core postgres::clients` for parser and
+scope checks. With both migrations applied to a disposable PostgreSQL 17
+database on 127.0.0.1 and AUTHIKA_TEST_DATABASE_URL set, run
+`cargo test --locked -p iam-core postgres::tests::identity_lifecycle -- --ignored --exact`
+for concurrent writes, rollback, cross-realm reuse, inactive realms and
+a closed pool. The persistence workflow also runs the SQL checks above.
+Authorization, confidential client support and runtime exposure remain
+subject to human security review.
