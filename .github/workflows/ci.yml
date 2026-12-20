@@ -21,6 +21,7 @@ jobs:
           rustc --version --verbose
           cargo --version --verbose
       - run: python3 tests/docs_site.py
+      - run: python3 tests/deprecation.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
