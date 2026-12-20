@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/migration"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from tools.migration.preview import Record, load, rollback_plan, rows
+from tools.migration.preview import Record, load, rollback_plan, rows, simulate_rollback
 
 
 class Fixtures(unittest.TestCase):
@@ -76,11 +76,32 @@ class Fixtures(unittest.TestCase):
         for run, state, refs in [("batch-8", current, set()), ("batch-7", changed, set()),
                                  ("batch-7", current, {client})]:
             with self.assertRaises(ValueError):
-                rollback_plan(run, receipt, state, refs)
-        order = rollback_plan("batch-7", receipt, current, set())
+                rollback_plan(run, receipt, state, refs, realm="east")
+        order = rollback_plan("batch-7", receipt, current, set(), realm="east")
         self.assertEqual(set(order), set(receipt))
         self.assertLess(order.index(role), order.index(client))
         self.assertNotIn(west, order)
+        def undo(state, batch=receipt, realm="east", refs=frozenset()):
+            return simulate_rollback("batch-7", batch, state, refs, realm=realm)
+
+        after = undo(current)
+        self.assertEqual(after, {west: current[west]})
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(list(pool.map(undo, [current, current])), [after, after])
+        # A retry against the already rolled back snapshot must refuse removal.
+        bad = replace(receipt[client], revision=True)
+        for attempt in [
+            lambda: undo(after), lambda: undo(current, realm="west"),
+            lambda: undo(current, {role: receipt[role]}),
+            lambda: undo(current, receipt | {west: receipt[client]}),
+            lambda: undo(current | {client: bad}), lambda: undo(changed),
+            lambda: undo(current, refs={role}), lambda: undo(current, refs=None),
+            lambda: undo(None), lambda: undo(current, refs={"private marker"}),
+            lambda: undo(current | {("east", "role", "later"): Record("c1", 1, None)}),
+        ]:
+            with self.assertRaises(ValueError) as failure:
+                attempt()
+            self.assertNotIn("private marker", str(failure.exception))
         self.assertEqual(current, before)
 
 

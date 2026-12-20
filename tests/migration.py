@@ -79,7 +79,7 @@ class Migration(unittest.TestCase):
         client, role = self.rows[2][:3], self.rows[3][:3]
         receipt = {client: Record(self.rows[2][3], 1, "run1"), role: Record("2", 1, "run1")}
         current = receipt | {("west", "role", "3"): Record("2", 1, None)}
-        self.assertEqual(rollback_plan("run1", receipt, current, set()), [role, client])
+        self.assertEqual(rollback_plan("run1", receipt, current, set(), realm="east"), [role, client])
         for actual, refs in [
             ({client: receipt[client]}, set()),
             (current | {client: Record(self.rows[2][3], 2, "run1")}, set()),
@@ -87,11 +87,11 @@ class Migration(unittest.TestCase):
             (current, {role}),
         ]:
             with self.assertRaises(ValueError):
-                rollback_plan("run1", receipt, actual, refs)
+                rollback_plan("run1", receipt, actual, refs, realm="east")
         with self.assertRaises(ValueError):
-            rollback_plan("run2", receipt, current, set())
+            rollback_plan("run2", receipt, current, set(), realm="east")
         with self.assertRaises(ValueError):
-            rollback_plan("run1", current, current, set())
+            rollback_plan("run1", current, current, set(), realm="east")
 
 
 class Command(unittest.TestCase):

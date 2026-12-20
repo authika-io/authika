@@ -57,12 +57,35 @@ class Record:
     created_by: str | None  # Immutable migration run ID, absent for existing rows.
 
 
-def rollback_plan(run, checkpoint, current, external_refs):
-    """Return a deletion order only for a complete, unchanged creation receipt."""
-    if not run or not checkpoint:
-        raise ValueError("missing creation receipt")
+def _validate_key(key):
+    require(type(key) is tuple and len(key) == 3 and all(type(k) is str for k in key))
+    require(REALM.fullmatch(key[0]) and key[1] in {"user", "client", "role"}
+            and IDENTIFIER.fullmatch(key[2]))
+
+
+def rollback_plan(run, checkpoint, current, external_refs, *, realm):
+    """Check a complete creation receipt against a trusted, scoped snapshot."""
+    require(type(realm) is str and REALM.fullmatch(realm))
+    require(type(run) is str and IDENTIFIER.fullmatch(run))
+    require(type(external_refs) in (set, frozenset) and len(external_refs) <= 10000)
+    for key in external_refs:
+        _validate_key(key)
+    for records in (checkpoint, current):
+        require(type(records) is dict and 0 < len(records) <= 10000)
+        for key, record in records.items():
+            _validate_key(key)
+            require(type(record) is Record and type(record.revision) is int
+                    and 0 < record.revision < 2**63)
+            require(record.created_by is None or
+                    (type(record.created_by) is str and IDENTIFIER.fullmatch(record.created_by)))
+            pattern = CALLBACK if key[1] == "client" else IDENTIFIER
+            require(type(record.value) is str and len(record.value) <= 1024
+                    and pattern.fullmatch(record.value))
+    owned = {key for key, row in current.items() if key[0] == realm and row.created_by == run}
+    if owned != checkpoint.keys():
+        raise ValueError("incomplete or foreign receipt")
     for key, record in checkpoint.items():
-        if record.created_by != run or key[1] not in {"user", "client", "role"}:
+        if record.created_by != run:
             raise ValueError("unowned record")
         if current.get(key) != record:
             raise ValueError("missing or changed record")
@@ -75,6 +98,16 @@ def rollback_plan(run, checkpoint, current, external_refs):
                 and (realm, "client", record.value) in checkpoint):
             raise ValueError("dependent role")
     return sorted(checkpoint, key=lambda key: (key[1] != "role", key))
+
+
+def simulate_rollback(run, checkpoint, current, external_refs, *, realm):
+    """Build a replacement synthetic snapshot without mutating caller data."""
+    require(type(current) is dict and len(current) <= 10000)
+    after = current.copy()
+    order = rollback_plan(run, checkpoint, after, external_refs, realm=realm)
+    for key in order:
+        del after[key]
+    return after
 
 
 LIMIT = 1_048_576
