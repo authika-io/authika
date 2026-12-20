@@ -37,3 +37,32 @@ Discard session state on restart or clock uncertainty. Multi-replica storage
 needs a shared time authority and transactional checks of all deadlines,
 activity and revocation state. Independent human review of authorization,
 clock behavior and runtime integration is required before deployment.
+
+## Revocation within one process (#89)
+
+For revocable sessions, call `SessionPolicy::start_scoped` once at sign-in
+with a fresh non-nil session UUID. Retain one authoritative `ScopedSession`
+per realm and session ID pair. Share that record across workers, for example
+through an `Arc`. Never reconstruct a missing record from a request or reuse
+an identifier. An authenticated, authorized caller must supply the trusted
+realm and session ID for every operation.
+
+- `check` reads status without extending the idle window.
+- `record_refresh` records activity for a validated refresh. It only updates
+  the lifetime. The caller must validate credentials and authorize the action.
+- `revoke` ends the lifetime permanently. Repeating it on that record succeeds
+  even after expiration. Foreign scopes and unavailable records fail closed
+  with the same opaque error. Do not treat an interrupted update as success.
+
+The record lock orders refresh activity and revocation. A refresh that
+runs first can update activity, then revocation ends the session. A later
+refresh fails. Every worker must check the same record before allowing access.
+An earlier successful check cannot authorize future requests. A poisoned
+record must remain unavailable until trusted recovery or fresh sign-in.
+
+Run `cargo test --locked -p iam-core session::tests` for repeated revocation,
+cross-realm and wrong-session attempts, worker propagation, concurrent
+refresh and interrupted updates. These tests use synthetic IDs and no tokens.
+They cover one shared record only. Production token issuance, rotation,
+persistent revocation and propagation across replicas require an atomic
+storage boundary and human security review before integration.
