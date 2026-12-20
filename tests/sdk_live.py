@@ -1,4 +1,5 @@
 """Run from repository root with the synthetic issuer built locally."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -26,10 +27,9 @@ def exercise(command, realm):
     print(command[-1], realm, "passed")
 
 
-def run(root):
-    if not __debug__:
-        raise RuntimeError("Run without Python optimization")
-    with subprocess.Popen(["target/debug/examples/oidc"]) as issuer:
+@contextmanager
+def local_issuer(binary="target/debug/examples/oidc"):
+    with subprocess.Popen([binary]) as issuer:
         try:
             for _ in range(100):
                 if issuer.poll() is not None:
@@ -41,22 +41,29 @@ def run(root):
                     time.sleep(0.1)
             else:
                 raise TimeoutError("Issuer unavailable")
-            test_flow()
-            subprocess.run(["node", root / "js/live.mjs"], timeout=45, check=True)
-            java = root / "java/target"
-            repo = Path(os.environ.get("MAVEN_REPO_LOCAL", Path.home() / ".m2/repository"))
-            nimbus = repo / "com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.jar"
-            for command in [
-                ["node", root / "node/live.mjs"],
-                [sys.executable, "-B", root / "python/live.py"],
-                [root / "go/live"],
-                ["php", root / "php/tests/live.php"],
-                ["java", "-cp", f"{java}/classes:{java}/test-classes:{nimbus}", "io.authika.Live"],
-            ]:
-                for realm in ("east", "west"):
-                    exercise(command, realm)
+            yield
         finally:
             issuer.terminate()
+
+
+def run(root):
+    if not __debug__:
+        raise RuntimeError("Run without Python optimization")
+    with local_issuer():
+        test_flow()
+        subprocess.run(["node", root / "js/live.mjs"], timeout=45, check=True)
+        java = root / "java/target"
+        repo = Path(os.environ.get("MAVEN_REPO_LOCAL", Path.home() / ".m2/repository"))
+        nimbus = repo / "com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.jar"
+        for command in [
+            ["node", root / "node/live.mjs"],
+            [sys.executable, "-B", root / "python/live.py"],
+            [root / "go/live"],
+            ["php", root / "php/tests/live.php"],
+            ["java", "-cp", f"{java}/classes:{java}/test-classes:{nimbus}", "io.authika.Live"],
+        ]:
+            for realm in ("east", "west"):
+                exercise(command, realm)
 
 
 if __name__ == "__main__":

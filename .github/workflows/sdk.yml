@@ -19,6 +19,8 @@ jobs:
           source "$RUNNER_TEMP/sdk/bin/activate"
           cargo test --locked -p iam-core flow::tests
           cargo build --locked --example oidc
+          issuer=target/debug/examples/oidc
+          python -B tests/issuer_transition.py "$issuer" "$issuer"
           clients=$(mktemp -d)
           bash tests/build-sdks.sh "$clients"
           python -B tests/sdk_live.py "$clients"
