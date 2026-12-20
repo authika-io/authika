@@ -114,6 +114,45 @@ def test_callbacks(realm):
         request(token, grant_form, status=400, error="invalid_grant")
 
 
+def test_pkce(realm):
+    endpoint = f"/{realm}/authorize?"
+    token = f"/{realm}/token"
+    params, _ = authorization(realm)
+    for field in ("code_challenge", "code_challenge_method"):
+        missing = params.copy()
+        del missing[field]
+        duplicate = list(params.items()) + [(field, params[field])]
+        for fields in (missing, duplicate):
+            request(endpoint + urlencode(fields), status=400, error="invalid_request")
+    for challenge in ("", "a" * 42, "a" * 44, params["code_challenge"] + "="):
+        request(endpoint + urlencode(params | {"code_challenge": challenge}),
+                status=400, error="invalid_request")
+    for method in ("plain", "s256", ""):
+        request(endpoint + urlencode(params | {"code_challenge_method": method}),
+                status=400, error="invalid_request")
+
+    # Each parsed bad exchange consumes its own fresh code, even when a
+    # correct verifier is subsequently presented. Never log the input.
+    for bad in (None, "", "a" * 42, "a" * 129, "!" * 43, secrets.token_urlsafe(32)):
+        form, _ = grant(realm)
+        invalid = form.copy()
+        if bad is None:
+            del invalid["code_verifier"]
+        else:
+            invalid["code_verifier"] = bad
+        request(token, invalid, status=400, error="invalid_grant")
+        request(token, form, status=400, error="invalid_grant")
+
+    form, _ = grant(realm)
+    duplicate = list(form.items()) + [("code_verifier", form["code_verifier"])]
+    request(token, duplicate, status=400, error="invalid_request")
+    # Parser rejection precedes code consumption. A successful exchange
+    # is single-use, and replay revokes its associated session.
+    issued = request(token, form)
+    request(token, form, status=400, error="invalid_grant")
+    request(f"/{realm}/userinfo", bearer=issued["access_token"], status=401)
+
+
 def test_rotation_race(realm):
     path = "/" + realm
     endpoint = path + "/token"
@@ -151,6 +190,7 @@ def test_rotation_race(realm):
 
 def test_flow():
     for realm in ("east", "west"):
+        test_pkce(realm)
         test_rotation_race(realm)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(test_callbacks, ("east", "west")))
