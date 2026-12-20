@@ -219,3 +219,33 @@ and durable storage of approval and apply outcomes.
 Run `python3 tests/migration.py` and `python3 tests/migration_fixtures.py`
 to verify scope separation, redaction, duplicate destinations, malformed
 input, missing files and rejection of symlinks.
+
+## Resume synthetic preview counts (#193)
+
+Run `python3 tests/checkpoints.py` from the repository root. The test uses
+the rollback projection and an independently registered east callback. It
+interrupts a transaction after inserting counts, retries concurrently and
+checks that missing, changed and out-of-scope inputs cannot advance the job.
+
+For a trusted offline caller, `tools.migration.checkpoints.start` takes a
+fresh ledger path, a version 1 projection path, a target snapshot path and
+the authorized realm. Use pathlib paths in a private local directory with
+SQLite locking. Keep the two input files immutable throughout the job.
+Call `resume` with the same arguments and the last returned committed row
+count. Repeat until committed equals total. The default batch is 100 rows.
+Retry a lost response with the previous cursor. A replay returns current
+progress without adding another batch. A future cursor fails.
+
+Each call revalidates the full projection. The fingerprint covers the realm,
+ordered source rows, target snapshot and registrations. A changed input
+requires a new preview and ledger. Each transaction commits batch counts by
+kind and the next cursor together. A failed initialization may leave an empty
+file. Preserve failed ledgers for inspection and choose a new path. Protect
+the fingerprint and counts as sensitive metadata.
+
+This exercise counts synthetic records only. File ownership and a trusted
+caller supply the authorization boundary. The ledger cannot attest to an
+approved plan or serve as a creation receipt. Before live use, require human
+review of migration authorization and atomic target writes with receipts,
+including revalidation of the approved plan and current snapshot in the
+target transaction.
