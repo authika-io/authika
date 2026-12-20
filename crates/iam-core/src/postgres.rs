@@ -1,6 +1,8 @@
 //! Internal persistence adapter. The caller must enforce authorization.
+pub mod clients;
 pub mod users;
 use crate::realm::{RealmSlug, RealmState};
+use clients::PublicClient;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -124,6 +126,18 @@ impl RealmRepository {
         client: &str,
         redirect: &str,
     ) -> Result<(), RepositoryError> {
+        let client = PublicClient::parse(scope.0, "public", client)?;
+        self.register_client(scope, client, redirect).await
+    }
+
+    /// Requires a trusted administrator scope independent of the submitted target.
+    pub async fn register_client(
+        &self,
+        scope: RealmScope,
+        client: PublicClient<'_>,
+        redirect: &str,
+    ) -> Result<(), RepositoryError> {
+        let client = client.scoped_id(scope)?;
         let result = sqlx::query(
             "WITH created AS (
               INSERT INTO public_clients (realm_id,client_id)
@@ -302,7 +316,19 @@ mod tests {
                 .await,
             Err(RepositoryError::InvalidRegistration)
         );
-        a.register_public_client(east, "web", uri).await.unwrap();
+        let web = PublicClient::parse(east.0, "public", "web").unwrap();
+        assert_eq!(
+            b.register_client(west, web, uri).await,
+            Err(RepositoryError::Unavailable)
+        );
+        let registrations = tokio::join!(
+            a.register_client(east, web, uri),
+            b.register_client(east, web, uri)
+        );
+        assert!(matches!(
+            registrations,
+            (Ok(()), Err(RepositoryError::Conflict)) | (Err(RepositoryError::Conflict), Ok(()))
+        ));
         assert!(a.eligible(east, user, "web", uri).await.unwrap());
         assert!(!b.eligible(west, user, "web", uri).await.unwrap());
         assert!(!a
@@ -314,7 +340,16 @@ mod tests {
         assert!(!a.eligible(east, user, "web", uri).await.unwrap());
         assert!(b.eligible(west, user, "web", uri).await.unwrap());
         assert_eq!(
-            a.create_user(east, Uuid::new_v4(), "bob").await,
+            a.register_public_client(east, "disabled", uri).await,
+            Err(RepositoryError::Unavailable)
+        );
+        a.pool.close().await;
+        assert_eq!(
+            a.register_public_client(west, "closed", uri).await,
+            Err(RepositoryError::Internal)
+        );
+        assert_eq!(
+            b.create_user(east, Uuid::new_v4(), "bob").await,
             Err(RepositoryError::Unavailable)
         );
     }
