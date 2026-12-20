@@ -5,6 +5,7 @@ import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+from threading import Barrier
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
@@ -13,7 +14,7 @@ CALLBACK = "http://127.0.0.1:9000/callback"
 ISSUER = "http://127.0.0.1:8081/east"
 
 
-def request(path, form=None, bearer=None, status=200, error=None):
+def exchange(path, form, bearer):
     conn = HTTPConnection("127.0.0.1", 8081, timeout=5)
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if bearer:
@@ -23,6 +24,11 @@ def request(path, form=None, bearer=None, status=200, error=None):
     response = conn.getresponse()
     body = response.read()
     conn.close()
+    return response, body
+
+
+def request(path, form=None, bearer=None, status=200, error=None):
+    response, body = exchange(path, form, bearer)
     if status is None:
         return response.status
     assert response.status == status, (path.split("?")[0], response.status)
@@ -108,7 +114,44 @@ def test_callbacks(realm):
         request(token, grant_form, status=400, error="invalid_grant")
 
 
+def test_rotation_race(realm):
+    path = "/" + realm
+    endpoint = path + "/token"
+    form, _ = grant(realm)
+    original = request(endpoint, form)
+    other = request(endpoint, grant(realm)[0])
+    payload = refresh(original) | {"client_id": form["client_id"]}
+    ready = Barrier(2, timeout=5)
+
+    def rotate():
+        ready.wait()
+        response, body = exchange(endpoint, payload, None)
+        if response.status == 400:
+            assert response.getheader("Cache-Control") == "no-store"
+            assert json.loads(body) == {"error": "invalid_grant"}
+            return None
+        assert response.status == 200
+        return json.loads(body)
+
+    with ThreadPoolExecutor(2) as pool:
+        attempts = [pool.submit(rotate) for _ in range(2)]
+        winners = [result for job in attempts if (result := job.result()) is not None]
+    assert len(winners) == 1
+    winner = winners[0]
+    for key in ("access_token", "refresh_token"):
+        assert winner[key] and winner[key] != original[key]
+    # The losing replay revokes even the newly issued successor.
+    for tokens in (original, winner):
+        request(path + "/userinfo", bearer=tokens["access_token"], status=401)
+        request(endpoint, payload | {"refresh_token": tokens["refresh_token"]},
+                status=400, error="invalid_grant")
+    request(path + "/userinfo", bearer=other["access_token"])
+    request(path + "/logout", {}, other["access_token"], 204)
+
+
 def test_flow():
+    for realm in ("east", "west"):
+        test_rotation_race(realm)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(test_callbacks, ("east", "west")))
     metadata = request("/east/.well-known/openid-configuration")
