@@ -1,4 +1,5 @@
 //! Realm-owned password selection rules. Call only after authorizing the change.
+pub mod credential;
 pub mod history;
 use crate::realm::RealmState;
 use uuid::Uuid;
