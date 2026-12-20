@@ -1,6 +1,6 @@
 //! In-memory transition model only. The caller owns authenticated context,
 //! policy evaluation, proof verification and a single authoritative instance.
-use std::{fmt, sync::Arc, time::Instant};
+use std::{fmt, time::Instant};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,12 +20,44 @@ pub enum Step {
     Consent,
 }
 
-/// The server resolves conditions once, before starting this interaction.
+/// Trusted server snapshot. Never populate these fields from browser claims.
+#[derive(Clone, Copy)]
+pub struct Signals {
+    pub binding: Binding,
+    pub new_device: bool,
+    pub elevated_risk: bool,
+}
+
+/// The last node is the result. Operands index earlier nodes only.
+#[derive(Clone, Copy)]
+pub enum Predicate {
+    NewDevice,
+    ElevatedRisk,
+    And(usize, usize),
+    Or(usize, usize),
+}
+
+const MAX_NODES: usize = 16;
+
+fn evaluate(nodes: &[Predicate], signals: Signals) -> bool {
+    // Publication validates every operand, including unreachable nodes.
+    let mut values = [false; MAX_NODES];
+    for (i, node) in nodes.iter().enumerate() {
+        values[i] = match *node {
+            Predicate::NewDevice => signals.new_device,
+            Predicate::ElevatedRisk => signals.elevated_risk,
+            Predicate::And(a, b) => values[a] && values[b],
+            Predicate::Or(a, b) => values[a] || values[b],
+        };
+    }
+    values[nodes.len() - 1]
+}
+
 pub enum Rule {
     Required(Step),
     Conditional {
         step: Step,
-        applies: bool,
+        when: Vec<Predicate>,
     },
     /// Try the next method only when the previous method was unavailable.
     Alternatives(Vec<Step>),
@@ -91,7 +123,7 @@ pub struct Draft {
 
 struct Plan {
     version: u64,
-    groups: Vec<Vec<Step>>,
+    rules: Vec<Rule>,
 }
 
 impl Plan {
@@ -99,37 +131,48 @@ impl Plan {
         if rules.len() > 64 {
             return Err(Error::InvalidPlan);
         }
-        let mut groups = Vec::new();
-        for rule in rules {
-            let group = match rule {
-                Rule::Required(step)
-                | Rule::Conditional {
-                    step,
-                    applies: true,
-                } => vec![step],
-                Rule::Conditional { applies: false, .. } => continue,
+        let primary = |step: &Step| matches!(step, Step::Password | Step::Broker | Step::Passkey);
+        let mut guaranteed = false;
+        for rule in &rules {
+            match rule {
+                Rule::Required(step) => guaranteed |= primary(step),
+                Rule::Conditional { when, .. } => {
+                    if !(1..=MAX_NODES).contains(&when.len()) || when.iter().enumerate().any(|(i,node)|
+                        matches!(*node, Predicate::And(a,b) | Predicate::Or(a,b) if a >= i || b >= i)
+                    ) {
+                        return Err(Error::InvalidPlan);
+                    }
+                }
                 Rule::Alternatives(steps) => {
                     if !(2..=6).contains(&steps.len())
-                        || steps
-                            .iter()
-                            .enumerate()
-                            .any(|(i, s)| steps[..i].contains(s))
+                        || steps.iter().enumerate().any(|(i, s)| steps[..i].contains(s))
                     {
                         return Err(Error::InvalidPlan);
                     }
-                    steps
+                    guaranteed |= steps.iter().all(primary);
                 }
-            };
-            groups.push(group);
+            }
         }
-        // Every possible path must include a primary authentication method.
-        if !groups.iter().any(|g| {
-            g.iter()
-                .all(|step| matches!(step, Step::Password | Step::Broker | Step::Passkey))
-        }) {
+        if !guaranteed {
             return Err(Error::InvalidPlan);
         }
-        Ok(Self { version, groups })
+        Ok(Self { version, rules })
+    }
+
+    fn resolve(&self, signals: Option<Signals>) -> Result<Vec<Vec<Step>>, Error> {
+        let mut groups = Vec::new();
+        for rule in &self.rules {
+            match rule {
+                Rule::Required(step) => groups.push(vec![*step]),
+                Rule::Alternatives(steps) => groups.push(steps.clone()),
+                Rule::Conditional { step, when } => {
+                    if evaluate(when, signals.ok_or(Error::Rejected)?) {
+                        groups.push(vec![*step]);
+                    }
+                }
+            }
+        }
+        Ok(groups)
     }
 }
 
@@ -139,7 +182,7 @@ pub struct Catalog {
     id: Uuid,
     owner: Publisher,
     revision: u64,
-    active: Option<Arc<Plan>>,
+    active: Option<Plan>,
 }
 
 impl Catalog {
@@ -172,7 +215,7 @@ impl Catalog {
         }
         let version = self.revision.checked_add(1).ok_or(Error::Rejected)?;
         let plan = Plan::validate(version, draft.rules)?;
-        self.active = Some(Arc::new(plan));
+        self.active = Some(plan);
         self.revision = version;
         Ok(version)
     }
@@ -187,7 +230,26 @@ impl Catalog {
     }
 
     pub fn start(&self, binding: Binding, deadline: Instant) -> Result<Flow, Error> {
-        if binding.realm != self.owner.realm
+        self.begin(binding, deadline, None)
+    }
+
+    pub fn start_with_signals(
+        &self,
+        binding: Binding,
+        deadline: Instant,
+        signals: Signals,
+    ) -> Result<Flow, Error> {
+        self.begin(binding, deadline, Some(signals))
+    }
+
+    fn begin(
+        &self,
+        binding: Binding,
+        deadline: Instant,
+        signals: Option<Signals>,
+    ) -> Result<Flow, Error> {
+        if signals.is_some_and(|s| s.binding != binding)
+            || binding.realm != self.owner.realm
             || binding.client != self.owner.client
             || binding.interaction.is_nil()
             || deadline <= Instant::now()
@@ -195,13 +257,15 @@ impl Catalog {
             return Err(Error::Rejected);
         }
         let plan = self.active.as_ref().ok_or(Error::Rejected)?;
+        let groups = plan.resolve(signals)?;
         Ok(Flow {
             binding,
             deadline,
-            plan: Arc::clone(plan),
+            version: plan.version,
             group: 0,
             method: 0,
-            state: State::Ready(Flow::ticket(plan.groups[0][0])),
+            state: State::Ready(Flow::ticket(groups[0][0])),
+            groups,
         })
     }
 }
@@ -210,7 +274,8 @@ impl Catalog {
 /// access and the ticket returned by the immediately preceding transition.
 pub struct Flow {
     binding: Binding,
-    plan: Arc<Plan>,
+    version: u64,
+    groups: Vec<Vec<Step>>,
     deadline: Instant,
     group: usize,
     method: usize,
@@ -219,7 +284,7 @@ pub struct Flow {
 
 impl Flow {
     pub fn version(&self) -> u64 {
-        self.plan.version
+        self.version
     }
 
     fn ticket(step: Step) -> Ticket {
@@ -268,18 +333,18 @@ impl Flow {
             Outcome::Attempted => {
                 // A started proof cannot be abandoned for a weaker fallback.
                 if matches!(self.state, State::Challenged(_))
-                    || self.method + 1 == self.plan.groups[self.group].len()
+                    || self.method + 1 == self.groups[self.group].len()
                 {
                     State::Failed
                 } else {
                     self.method += 1;
-                    State::Ready(Self::ticket(self.plan.groups[self.group][self.method]))
+                    State::Ready(Self::ticket(self.groups[self.group][self.method]))
                 }
             }
             Outcome::Success => {
                 self.group += 1;
                 self.method = 0;
-                match self.plan.groups.get(self.group) {
+                match self.groups.get(self.group) {
                     Some(group) => State::Ready(Self::ticket(group[0])),
                     None => State::Completed,
                 }
@@ -293,7 +358,7 @@ impl Flow {
 mod tests {
     use super::*;
     use std::{
-        sync::{Barrier, Mutex},
+        sync::{Arc, Barrier, Mutex},
         thread,
         time::Duration,
     };
@@ -318,7 +383,15 @@ mod tests {
         let mut catalog = Catalog::new(OWNER)?;
         let draft = catalog.draft(OWNER, rules)?;
         catalog.publish(OWNER, draft)?;
-        catalog.start(BINDING, deadline())
+        catalog.start_with_signals(
+            BINDING,
+            deadline(),
+            Signals {
+                binding: BINDING,
+                new_device: false,
+                elevated_risk: true,
+            },
+        )
     }
 
     fn current(flow: &mut Flow) -> Ticket {
@@ -333,16 +406,154 @@ mod tests {
     }
 
     #[test]
+    fn bounded_predicates_reject_cycles_and_invalid_operands() {
+        use Predicate::*;
+        for when in [
+            vec![],
+            vec![NewDevice; MAX_NODES + 1],
+            vec![And(0, 0)],
+            vec![Or(1, 1), And(0, 0)],
+            vec![NewDevice, Or(0, usize::MAX), ElevatedRisk],
+        ] {
+            assert!(matches!(
+                start(vec![
+                    Rule::Required(Step::Password),
+                    Rule::Conditional {
+                        step: Step::Mfa,
+                        when
+                    }
+                ]),
+                Err(Error::InvalidPlan)
+            ));
+        }
+        assert!(start(vec![
+            Rule::Required(Step::Password),
+            Rule::Conditional {
+                step: Step::Mfa,
+                when: vec![NewDevice; MAX_NODES]
+            },
+        ])
+        .is_ok());
+    }
+
+    #[test]
+    fn signals_must_be_present_and_match_the_entire_binding() {
+        let mut catalog = Catalog::new(OWNER).unwrap();
+        let draft = catalog
+            .draft(
+                OWNER,
+                vec![
+                    Rule::Required(Step::Password),
+                    Rule::Conditional {
+                        step: Step::Mfa,
+                        when: vec![Predicate::NewDevice],
+                    },
+                ],
+            )
+            .unwrap();
+        catalog.publish(OWNER, draft).unwrap();
+        assert!(matches!(
+            catalog.start(BINDING, deadline()),
+            Err(Error::Rejected)
+        ));
+        for binding in [
+            Binding {
+                realm: Uuid::new_v4(),
+                ..BINDING
+            },
+            Binding {
+                client: Uuid::new_v4(),
+                ..BINDING
+            },
+            Binding {
+                interaction: Uuid::new_v4(),
+                ..BINDING
+            },
+        ] {
+            let signals = Signals {
+                binding,
+                new_device: false,
+                elevated_risk: false,
+            };
+            let Err(error) = catalog.start_with_signals(BINDING, deadline(), signals) else {
+                panic!()
+            };
+            assert_eq!(format!("{error:?}"), "Rejected");
+        }
+    }
+
+    #[test]
+    fn concurrent_signal_snapshots_never_skip_required_factors() {
+        use Predicate::*;
+        let mut catalog = Catalog::new(OWNER).unwrap();
+        let draft = catalog
+            .draft(
+                OWNER,
+                vec![
+                    Rule::Required(Step::Password),
+                    Rule::Conditional {
+                        step: Step::Consent,
+                        when: vec![NewDevice, ElevatedRisk, Or(0, 1)],
+                    },
+                    Rule::Conditional {
+                        step: Step::Passkey,
+                        when: vec![NewDevice, ElevatedRisk, And(0, 1)],
+                    },
+                    Rule::Required(Step::Mfa),
+                ],
+            )
+            .unwrap();
+        catalog.publish(OWNER, draft).unwrap();
+        let catalog = &catalog;
+        thread::scope(|scope| {
+            for new_device in [false, true] {
+                for elevated_risk in [false, true] {
+                    scope.spawn(move || {
+                        let binding = Binding {
+                            interaction: Uuid::new_v4(),
+                            ..BINDING
+                        };
+                        let signals = Signals {
+                            binding,
+                            new_device,
+                            elevated_risk,
+                        };
+                        let mut flow = catalog
+                            .start_with_signals(binding, deadline(), signals)
+                            .unwrap();
+                        let mut expected = vec![Step::Password];
+                        if new_device || elevated_risk {
+                            expected.push(Step::Consent);
+                        }
+                        if new_device && elevated_risk {
+                            expected.push(Step::Passkey);
+                        }
+                        expected.push(Step::Mfa);
+                        for step in expected {
+                            let State::Ready(ticket) = flow.state(binding).unwrap() else {
+                                panic!()
+                            };
+                            assert_eq!(ticket.step(), step);
+                            flow.apply(binding, ticket, Outcome::Success).unwrap();
+                        }
+                        assert_eq!(flow.state(binding), Ok(State::Completed));
+                    });
+                }
+            }
+        });
+    }
+
+    #[test]
     fn server_selects_steps_and_rotates_tickets() {
         let mut flow = start(vec![
             Rule::Conditional {
                 step: Step::Identify,
-                applies: false,
+                when: vec![Predicate::NewDevice],
             },
             Rule::Alternatives(vec![Step::Broker, Step::Passkey]),
             Rule::Conditional {
                 step: Step::Mfa,
-                applies: true,
+                when: vec![Predicate::ElevatedRisk],
             },
         ])
         .unwrap();
@@ -377,7 +588,7 @@ mod tests {
             vec![Rule::Required(Step::Identify)],
             vec![Rule::Conditional {
                 step: Step::Password,
-                applies: false,
+                when: vec![Predicate::NewDevice],
             }],
             vec![Rule::Alternatives(vec![])],
             vec![Rule::Alternatives(vec![Step::Passkey, Step::Passkey])],
