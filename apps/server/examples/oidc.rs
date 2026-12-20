@@ -49,6 +49,7 @@ struct Realm {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Principal {
+    Realm,
     User,
     Client,
 }
@@ -115,6 +116,7 @@ struct Metadata {
     code_challenge_methods_supported: [&'static str; 1],
     token_endpoint_auth_methods_supported: [&'static str; 1],
     grant_types_supported: [&'static str; 2],
+    scopes_supported: [&'static str; 1],
 }
 async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
     let issuer = r.issuer.clone();
@@ -132,6 +134,7 @@ async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         grant_types_supported: ["authorization_code", "refresh_token"],
+        scopes_supported: ["openid"],
     })
 }
 async fn keys(State(r): State<Tenant>) -> Json<JwkSet> {
@@ -339,6 +342,7 @@ async fn revoke(
     if q.client_id != r.client
         || headers.contains_key("authorization")
         || q.client_secret.is_some()
+        || store.disabled.contains(&Principal::Realm)
         || store.disabled.contains(&Principal::Client)
     {
         return Err(error("invalid_client"));
@@ -414,6 +418,23 @@ fn fixture(name: &str) -> Tenant {
     })
 }
 
+async fn require_realm(
+    State(realm): State<Tenant>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<Response, StatusCode> {
+    {
+        let store = realm
+            .store
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if store.disabled.contains(&Principal::Realm) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+    }
+    Ok(next.run(request).await)
+}
+
 fn routes(realm: Tenant) -> Router {
     Router::new()
         .route("/.well-known/openid-configuration", get(discover))
@@ -423,6 +444,10 @@ fn routes(realm: Tenant) -> Router {
         .route("/revoke", post(revoke))
         .route("/userinfo", get(userinfo))
         .route("/logout", post(logout))
+        .route_layer(axum::middleware::from_fn_with_state(
+            realm.clone(),
+            require_realm,
+        ))
         .with_state(realm)
 }
 // Optional local control plane. No HTTP request can change fixture state.
@@ -439,6 +464,7 @@ fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
         _ => return Err(()),
     };
     let principal = match args.next() {
+        Some("realm") => Principal::Realm,
         Some(id) if id == realm.user => Principal::User,
         Some(id) if id == realm.client => Principal::Client,
         _ => return Err(()),
@@ -470,7 +496,7 @@ async fn main() {
             for line in std::io::stdin().lines().map_while(Result::ok) {
                 match operate(&line, &east, &west) {
                     Ok(()) => eprintln!("Applied"),
-                    Err(()) => eprintln!("Expected: enable|disable REALM USER_ID|CLIENT_ID"),
+                    Err(()) => eprintln!("Expected: enable|disable REALM realm|USER_ID|CLIENT_ID"),
                 }
             }
         });
@@ -518,7 +544,7 @@ mod tests {
         let pending_west = start(&west).await.unwrap();
         assert!(operate("disable east west-alice", &east, &west).is_err());
         assert!(operate("disable west east-web", &east, &west).is_err());
-        for id in ["east-alice", "east-web"] {
+        for id in ["east-alice", "east-web", "realm"] {
             let state = State(east.clone());
             let code = start(&east).await.unwrap();
             let Json(tokens) = token(state.clone(), exchange(&east, code)).await.unwrap();
@@ -560,6 +586,55 @@ mod tests {
         assert!(token(State(west.clone()), exchange(&west, pending_west))
             .await
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn discovery_tracks_realm_availability_and_ignores_forwarded_hosts() {
+        use tower::ServiceExt;
+        async fn get_path(router: &Router, path: &str) -> Response {
+            let req = axum::http::Request::builder()
+                .uri(path)
+                .header("host", "untrusted.example")
+                .header("x-forwarded-host", "untrusted.example")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            router.clone().oneshot(req).await.unwrap()
+        }
+        let east = fixture("east");
+        let west = fixture("west");
+        let app = Router::new()
+            .nest("/east", routes(east.clone()))
+            .nest("/west", routes(west.clone()));
+        let path = "/east/.well-known/openid-configuration";
+        let foreign = "/west/.well-known/openid-configuration";
+        for bad in [
+            "/missing/.well-known/openid-configuration",
+            "/East/.well-known/openid-configuration",
+            "/east//.well-known/openid-configuration",
+        ] {
+            assert_eq!(get_path(&app, bad).await.status(), StatusCode::NOT_FOUND);
+        }
+        operate("disable east realm", &east, &west).unwrap();
+        let (disabled, available) = tokio::join!(get_path(&app, path), get_path(&app, foreign));
+        assert_eq!(disabled.status(), StatusCode::NOT_FOUND);
+        assert!(axum::body::to_bytes(disabled.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(available.status(), StatusCode::OK);
+        assert_eq!(
+            get_path(&app, "/east/keys").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        operate("enable east realm", &east, &west).unwrap();
+        let response = get_path(&app, path).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(text.contains(&format!(r#""issuer":"{}""#, east.issuer)));
+        assert!(!text.contains("untrusted") && !text.contains(&west.issuer));
     }
 
     #[test]
