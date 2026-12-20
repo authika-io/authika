@@ -91,3 +91,13 @@ database clock and restricted callers. It cannot provide authorization on
 its own. No runtime grants, token issuance or HTTP handlers are enabled.
 Review retention and revocation when disabling accounts or restoring backups
 before connecting the storage layer to authentication.
+
+## Contention and recovery drill (#108)
+
+The session race in `bash tests/postgres/upgrade.sh` uses separate PostgreSQL
+connections. A writer stages a revocation and signals after taking the lock.
+A reader must still see the committed session. A competing refresh must hit
+the lock timeout. The test rolls back the first writer and requires the
+original version to remain usable. Two refreshes then compete for that
+version, a stale retry fails, and revocation wins the final race. All rows
+are synthetic. This drill exercises a single PostgreSQL primary.
