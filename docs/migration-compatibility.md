@@ -249,3 +249,33 @@ approved plan or serve as a creation receipt. Before live use, require human
 review of migration authorization and atomic target writes with receipts,
 including revalidation of the approved plan and current snapshot in the
 target transaction.
+
+## Reconcile a synthetic realm (#194)
+
+Use one invocation per authorized realm in a private offline workspace.
+The first command below should pass. The second exits 1 because the
+expected role is missing from the observed snapshot.
+
+```sh
+fixtures=tests/fixtures/migration
+python3 tools/migration/preview.py --reconcile east --keycloak 7 "$fixtures/keycloak-east.json" "$fixtures/target-east.json"
+python3 tools/migration/preview.py --reconcile east "$fixtures/projection-rollback.json" "$fixtures/target-east.json"
+```
+
+With `--reconcile REALM`, supply a complete `observed` array. The checker
+rejects omitted observations and foreign realms anywhere in the source,
+registration list or observations with exit 2. A stale snapshot or blocked
+plan yields no comparison. For valid inputs, `by_kind` counts expected,
+observed, missing, extra and conflicting rows separately for users, clients
+and roles. A changed value at the same scoped ID counts as conflicting.
+A substituted ID counts as both missing and extra. The separate
+`unresolved_clients` count measures observed roles without an observed
+client, even if the role itself matches. Avoid adding that count to row
+differences because the same problem can affect both totals.
+
+Repeat reads have no target effects. Treat counts as sensitive. The realm
+argument checks scope consistency only. A trusted operator must enforce file
+access and obtain authorized, complete snapshots. Live reconciliation,
+cutover and target writes require independent migration and security review.
+Run `python3 tests/migration.py` for repeated comparisons, substitutions,
+broken references, stale or absent inputs, scope mismatch and redaction.

@@ -1,4 +1,5 @@
 """Offline projection checker with optional local audit output."""
+from collections import Counter
 import json
 import os
 import re
@@ -129,7 +130,20 @@ def rows(items):
         yield realm, kind, source, value
 
 
-def preview(source, target):
+def reconciliation_counts(mapping, observed, differences):
+    """Fixed schema for one validated scope. Never expose identifiers."""
+    groups = {"expected": mapping, "observed": observed, **differences}
+    counts = {name: Counter(kind for _, kind, _ in keys) for name, keys in groups.items()}
+    report = {kind: {name: totals[kind] for name, totals in counts.items()}
+              for kind in ("user", "client", "role")}
+    report["role"]["unresolved_clients"] = sum(
+        (realm, "client", client) not in observed
+        for (realm, kind, _), client in observed.items() if kind == "role"
+    )
+    return report
+
+
+def preview(source, target, *, reconcile_realm=None):
     require(set(source) == {"version", "snapshot", "rows"})
     require(set(target) in ({"version", "snapshot", "clients"},
                             {"version", "snapshot", "clients", "observed"}))
@@ -143,11 +157,17 @@ def preview(source, target):
     for realm, kind, key, value in rows(target.get("observed", [])):
         require((realm, kind, key) not in observed)
         observed[realm, kind, key] = value
+    if reconcile_realm is not None:
+        require("observed" in target and REALM.fullmatch(reconcile_realm))
+        for group in (projected, redirects, observed):
+            require(all(scope == reconcile_realm for scope, *_ in group))
     errors, mapping = plan(projected, source["snapshot"], target["snapshot"], redirects)
     report = {"records": len(projected), "errors": errors}
     if not errors and "observed" in target:
         differences = reconcile(mapping, observed)
         report["differences"] = {key: len(values) for key, values in differences.items()}
+        if reconcile_realm is not None:
+            report["by_kind"] = reconciliation_counts(mapping, observed, differences)
         if any(differences.values()):
             errors.append("reconciliation mismatch")
     return report
@@ -193,7 +213,7 @@ def discover(export, snapshot):
     return {"version": 1, "snapshot": snapshot, "rows": projected}
 
 
-def evaluate(args):
+def evaluate(args, *, reconcile_realm=None):
     """Return CLI status, public report and validated source-side scope counts."""
     try:
         if len(args) == 4:
@@ -203,7 +223,7 @@ def evaluate(args):
             source = discover(load_object(args[2]), snapshot)
         else:
             source = load(args[0])
-        report = preview(source, load(args[-1]))
+        report = preview(source, load(args[-1]), reconcile_realm=reconcile_realm)
     except UnsupportedExport:
         return 1, {"errors": ["unsupported Keycloak export"]}, []
     except (ValueError, OSError, RecursionError):
@@ -244,12 +264,15 @@ def main(args):
     journal = None
     if args[:1] == ["--audit"] and len(args) >= 2:
         journal, args = args[1], args[2:]
+    realm = None
+    if args[:1] == ["--reconcile"] and len(args) >= 2:
+        realm, args = args[1], args[2:]
     keycloak = args[:1] == ["--keycloak"]
-    if len(args) != (4 if keycloak else 2) or "--audit" in args:
+    if len(args) != (4 if keycloak else 2) or "--audit" in args or "--reconcile" in args:
         print("Usage: python3 tools/migration/preview.py [--audit FILE.jsonl] "
-              "[--keycloak SNAPSHOT] SOURCE.json TARGET.json", file=sys.stderr)
+              "[--reconcile REALM] [--keycloak SNAPSHOT] SOURCE.json TARGET.json", file=sys.stderr)
         return 2
-    status, report, counts = evaluate(args)
+    status, report, counts = evaluate(args, reconcile_realm=realm)
     if journal is not None:
         try:
             require(all(Path(arg).name != journal for arg in args[-2:]))
