@@ -66,3 +66,28 @@ refresh and interrupted updates. These tests use synthetic IDs and no tokens.
 They cover one shared record only. Production token issuance, rotation,
 persistent revocation and propagation across replicas require an atomic
 storage boundary and human security review before integration.
+
+## PostgreSQL session storage (#87)
+
+Migration 0003 binds each session to a user and public client through
+realm-scoped foreign keys. Only trusted storage code may create a row.
+Authorize the actor and check all three lifecycle states under lock before
+insertion. Use a fresh internal UUID, the same database timestamp for issue
+and initial activity, and validated idle and absolute limits. Keep bearer
+tokens and credentials out of these rows and logs.
+
+Read `active_sessions` with the full verified realm, session, user and client
+binding. A read does not extend activity. For refresh, call `change_session`
+with that binding, the expected version and false. Only a true result
+followed by a successful commit permits activity. Perform token rotation
+inside the same transaction. Revocation uses true and ignores the version
+so that a racing refresh cannot defeat it. Repeating revocation succeeds
+without changing the version. Treat missing rows, false, transaction errors
+and uncertain commits as denied. Recheck state before retrying.
+
+Run `bash tests/postgres/upgrade.sh` for fresh and upgraded schemas, binding
+checks and competing database connections. This schema assumes a trusted
+database clock and restricted callers. It cannot provide authorization on
+its own. No runtime grants, token issuance or HTTP handlers are enabled.
+Review retention and revocation when disabling accounts or restoring backups
+before connecting the storage layer to authentication.
