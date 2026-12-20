@@ -37,7 +37,7 @@ ledger='SELECT version,sha256,applied_at FROM authika_migrations ORDER BY versio
 before=$(sql fresh -c "$ledger")
 migrate fresh
 test "$(sql fresh -c "$ledger")" = "$before"
-test "$(sql fresh -c 'SELECT count(*) FROM authika_migrations')" = 2
+test "$(sql fresh -c 'SELECT count(*) FROM authika_migrations')" = 3
 expect_failure 'Migration checksum, order or target mismatch' fresh 0001
 docker exec "$id" sh -c 'echo "-- edited" >> /tmp/migrations/0001_realms.sql'
 expect_failure 'Migration checksum, order or target mismatch' fresh
@@ -62,9 +62,12 @@ docker exec "$id" sed -i '/^COMMIT;$/i SELECT pg_terminate_backend(pg_backend_pi
 expect_failure 'terminating connection due to administrator command' previous
 check_previous
 docker cp migrations/0002_identities.sql "$id:/tmp/migrations/0002_identities.sql"
+migrate previous 0002
+test "$(sql previous -c "SELECT to_regclass('auth_sessions') IS NULL")" = t
 migrate previous
 test "$(sql previous -c 'SELECT slug,state FROM realms')" = 'seed|disabled'
 versions='SELECT version,sha256 FROM authika_migrations ORDER BY version'
 test "$(sql previous -c "$versions")" = "$(sql fresh -c "$versions")"
 sql previous < tests/postgres/identities.sql
 echo 'Fresh install, repeat, drift rejection, rollback, interruption and upgrade passed'
+source tests/postgres/session-race.sh

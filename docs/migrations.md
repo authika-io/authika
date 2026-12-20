@@ -18,15 +18,15 @@ sh tools/migrate.sh
 psql -X -w -c 'TABLE public.authika_migrations'
 ```
 
-The default target is 0002. For a test of the previous release, start with
-an empty database and run `sh tools/migrate.sh 0001`. Run the default command
-to upgrade it. Both files must be present. The tool supports only these two
+The default target is 0003. For a test of the previous release, start with
+an empty database and run `sh tools/migrate.sh 0002`. Run the default command
+to upgrade it. All three files must be present. The tool supports only these three
 reviewed scripts. It never adopts tables created by manually applying SQL.
 For an untracked development schema, use a separate empty database. Keep the
 original until a maintainer validates a data transition and recovery plan.
 
-The runner snapshots and checksums both original files. It removes the known
-outer transaction wrapper from the working copy of 0002 so both migrations
+The runner snapshots and checksums all three files. It removes the known
+outer transaction wrapper from the working copies of 0002 and 0003 so all migrations
 and the ledger commit together. Scripts must remain trusted, transactional SQL.
 The wrapper checks do not parse arbitrary SQL. A transaction-scoped advisory
 lock serializes cooperating runners. A lock wait beyond 30 seconds aborts.
