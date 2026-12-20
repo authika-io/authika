@@ -1,7 +1,10 @@
 //! Local synthetic users only. No credential collection.
 #![forbid(unsafe_code)]
 use axum::{
-    extract::{Query, State},
+    extract::{
+        rejection::{FormRejection, QueryRejection},
+        Query, State,
+    },
     http::{HeaderMap, StatusCode},
     response::{Redirect, Response},
     routing::{get, post},
@@ -147,7 +150,12 @@ struct Request {
     code_challenge_method: String,
     code_challenge: String,
 }
-async fn authorize(State(r): State<Tenant>, Query(q): Query<Request>) -> Result<Redirect, Error> {
+async fn authorize(
+    State(r): State<Tenant>,
+    query: Result<Query<Request>, QueryRejection>,
+) -> Result<Redirect, Error> {
+    // Missing or duplicate fields must never trigger a redirect or expose parser diagnostics.
+    let Query(q) = query.map_err(|_| error("invalid_request"))?;
     if q.client_id != r.client
         || q.redirect_uri != CALLBACK
         || q.response_type != "code"
@@ -212,7 +220,11 @@ struct Tokens {
     #[serde(skip_serializing_if = "Option::is_none")]
     id_token: Option<String>,
 }
-async fn token(State(r): State<Tenant>, Form(q): Form<Exchange>) -> Result<Json<Tokens>, Error> {
+async fn token(
+    State(r): State<Tenant>,
+    form: Result<Form<Exchange>, FormRejection>,
+) -> Result<Json<Tokens>, Error> {
+    let Form(q) = form.map_err(|_| error("invalid_request"))?;
     if r.client != q.client_id {
         return Err(error("invalid_client"));
     }
@@ -482,21 +494,21 @@ mod tests {
             code_challenge_method: "S256".into(),
             code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
         };
-        let _redirect = authorize(State(tenant.clone()), Query(request)).await?;
+        let _redirect = authorize(State(tenant.clone()), Ok(Query(request))).await?;
         let store = tenant.store.lock().unwrap();
         assert_eq!(store.codes.len(), 1);
         Ok(store.codes.keys().next().unwrap().clone())
     }
 
-    fn exchange(tenant: &Tenant, code: String) -> Form<Exchange> {
-        Form(Exchange {
+    fn exchange(tenant: &Tenant, code: String) -> Result<Form<Exchange>, FormRejection> {
+        Ok(Form(Exchange {
             client_id: tenant.client.clone(),
             grant_type: "authorization_code".into(),
             code: Some(code),
             redirect_uri: Some(CALLBACK.into()),
             code_verifier: Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into()),
             refresh_token: None,
-        })
+        }))
     }
 
     #[tokio::test]
@@ -539,7 +551,7 @@ mod tests {
                 code_verifier: None,
                 refresh_token: Some(tokens.refresh_token),
             });
-            assert!(token(state, refresh).await.is_err());
+            assert!(token(state, Ok(refresh)).await.is_err());
         }
         operate("disable east east-web", &east, &west).unwrap();
         operate("disable east east-alice", &east, &west).unwrap();

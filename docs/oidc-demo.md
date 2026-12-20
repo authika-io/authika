@@ -61,3 +61,25 @@ generic HTTP 400 errors. Offline ID tokens remain valid through expiry.
 Run `python3 tests/oidc.py` against the loopback example to check isolation,
 malformed requests, concurrent repeats and revocation after rotation.
 Require security review before extending this model beyond synthetic users.
+
+## Exact callback checks (#84)
+
+Each realm has one synthetic public client with the same fixed loopback
+callback. The authorize and code exchange handlers compare the decoded
+parameter byte for byte with that registration. They never normalize the
+URI, follow the callback, accept a variable port or redirect to a supplied
+return target. The successful redirect is built from the registered constant.
+
+Run `python3 tests/oidc.py` against the example as above. The suite checks
+both realms concurrently. Missing, duplicate, wildcard, altered, fragment,
+query, alternate host, scheme and port cases at authorization must return
+HTTP 400 with a generic error, no Location and no echoed inputs. Duplicate
+form fields fail before code lookup. A parsed exchange with a missing or
+wrong callback consumes the code, so retry requires a fresh authorization.
+
+The separate [registration policy](identity-storage.md) describes the database
+constraints. An exact match cannot prove that a registered site never forwards
+a code to another destination. Review callback ownership and forwarding
+behavior before approval. Production registration and native app callbacks
+remain blocked on identity, authorization and protocol review. This demo
+does not support custom schemes or dynamic loopback ports.

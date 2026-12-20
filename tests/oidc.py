@@ -13,7 +13,7 @@ CALLBACK = "http://127.0.0.1:9000/callback"
 ISSUER = "http://127.0.0.1:8081/east"
 
 
-def request(path, form=None, bearer=None, status=200):
+def request(path, form=None, bearer=None, status=200, error=None):
     conn = HTTPConnection("127.0.0.1", 8081, timeout=5)
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if bearer:
@@ -26,6 +26,11 @@ def request(path, form=None, bearer=None, status=200):
     if status is None:
         return response.status
     assert response.status == status, (path.split("?")[0], response.status)
+    if error is not None:
+        assert response.getheader("Location") is None
+        assert response.getheader("Cache-Control") == "no-store"
+        assert json.loads(body) == {"error": error}
+        return
     if path.endswith("/revoke"):
         assert response.getheader("Cache-Control") == "no-store"
         if status == 200:
@@ -39,24 +44,29 @@ def request(path, form=None, bearer=None, status=200):
         return json.loads(body)
 
 
-def grant(realm="east"):
+def authorization(realm):
     assert realm in ("east", "west")
     client = realm + "-web"
-    foreign = "west-web" if realm == "east" else "east-web"
     verifier = secrets.token_urlsafe(32)
     digest = hashlib.sha256(verifier.encode()).digest()
     params = dict(client_id=client, redirect_uri=CALLBACK, scope="openid",
                   response_type="code", state=secrets.token_urlsafe(), nonce=secrets.token_urlsafe(),
                   code_challenge_method="S256",
                   code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="))
-    for override in [dict(redirect_uri=CALLBACK + "/"), dict(code_challenge_method="plain"),
+    return params, verifier
+
+
+def grant(realm="east"):
+    params, verifier = authorization(realm)
+    foreign = "west-web" if realm == "east" else "east-web"
+    for override in [dict(code_challenge_method="plain"),
                      dict(client_id=foreign)]:
         request(f"/{realm}/authorize?" + urlencode(params | override), status=400)
     location = request(f"/{realm}/authorize?" + urlencode(params), status=303)
     assert location._replace(query="").geturl() == CALLBACK
     query = parse_qs(location.query)
     assert query["state"] == [params["state"]] and query["iss"] == [f"http://127.0.0.1:8081/{realm}"]
-    return dict(client_id=client, code=query["code"][0], grant_type="authorization_code",
+    return dict(client_id=params["client_id"], code=query["code"][0], grant_type="authorization_code",
                 code_verifier=verifier, redirect_uri=CALLBACK), params["nonce"]
 
 
@@ -65,7 +75,42 @@ def refresh(tokens):
                 refresh_token=tokens["refresh_token"])
 
 
+def test_callbacks(realm):
+    params, _ = authorization(realm)
+    params.pop("redirect_uri")
+    endpoint = f"/{realm}/authorize?"
+    invalid = (
+        "", "*", CALLBACK + "/", CALLBACK + "#fragment", CALLBACK + "?next=https://other.test",
+        CALLBACK + "/../callback", CALLBACK.replace("callback", "%63allback"),
+        CALLBACK.replace("9000", "9001"), CALLBACK.replace("127.0.0.1", "localhost"),
+        CALLBACK.replace("127.0.0.1", "127.0.0.1@other.test"), "example.app:/callback",
+        "//other.test/callback",
+    )
+    request(endpoint + urlencode(params), status=400, error="invalid_request")
+    for uri in invalid:
+        request(endpoint + urlencode(params | dict(redirect_uri=uri)),
+                status=400, error="invalid_request")
+    for first, second in [(CALLBACK, invalid[-1]), (invalid[-1], CALLBACK), (CALLBACK, CALLBACK)]:
+        fields = list(params.items()) + [("redirect_uri", first), ("redirect_uri", second)]
+        request(endpoint + urlencode(fields), status=400, error="invalid_request")
+
+    token = f"/{realm}/token"
+    form, _ = grant(realm)
+    duplicate = list(form.items()) + [("redirect_uri", invalid[-1])]
+    request(token, duplicate, status=400, error="invalid_request")
+    # Parser rejection precedes code lookup. A parsed mismatch consumes the code.
+    request(token, form)
+    for replacement in ({}, dict(redirect_uri=CALLBACK + "#fragment")):
+        grant_form, _ = grant(realm)
+        bad = grant_form.copy()
+        bad.pop("redirect_uri")
+        request(token, bad | replacement, status=400, error="invalid_grant")
+        request(token, grant_form, status=400, error="invalid_grant")
+
+
 def test_flow():
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(test_callbacks, ("east", "west")))
     metadata = request("/east/.well-known/openid-configuration")
     assert metadata["issuer"] == ISSUER and metadata["jwks_uri"] == ISSUER + "/keys"
     bad, _ = grant()
