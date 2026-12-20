@@ -71,26 +71,8 @@ jobs:
         shell: bash
         if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
         run: |
-          python3 - "$RUNNER_TEMP/trivy.json" <<'PYTHON' | tee -a "$GITHUB_STEP_SUMMARY"
-          import collections
-          import json
-          import sys
-
-          with open(sys.argv[1]) as source:
-              report = json.load(source)
-          results = report.get("Results")
-          if not results or not any(r.get("Class") == "os-pkgs" for r in results):
-              sys.exit("Missing runtime OS inventory. Review scanner logs and the JSON artifact.")
-          findings = [v for r in results for v in r.get("Vulnerabilities", [])]
-          totals = collections.Counter(v["Severity"] for v in findings)
-          print("### Runtime scan")
-          print(f"{totals['CRITICAL']} critical and {totals['HIGH']} high package findings.")
-          if findings:
-              fixes = sum(bool(v.get("FixedVersion")) for v in findings)
-              print(f"Trivy lists a fixed version for {fixes} of {len(findings)} findings.")
-              print("See the scan artifact for package names, advisories and versions.")
-              sys.exit(1)
-          PYTHON
+          set -euo pipefail
+          python3 tools/scan_summary.py "$RUNNER_TEMP/trivy.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Retain scan findings for review
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
