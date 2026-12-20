@@ -47,3 +47,12 @@ refresh after logout. The revocation suite exercises duplicate requests.
 Only the harness handles refresh credentials. These checks cover SDK consumption
 of rotated access tokens. They do not certify SDK-managed refresh or compliance
 with an external provider.
+
+## Maven Central throttling
+
+The Java verifier retries an explicit Maven Central artifact transfer
+HTTP 429 after 30 seconds and again after 90 seconds. A third failure
+stops the suite. Other failures stop immediately. This only retries the
+local Java build with the same pinned checkout. It never replays requests
+to the issuer. Run `bash tests/java-retry.sh` for offline success, recovery,
+exhaustion and unrelated failure scenarios.

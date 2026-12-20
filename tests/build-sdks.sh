@@ -8,4 +8,4 @@ node --test "$root/js/index.test.mjs" "$root/node/index.test.mjs"
 python -B "$root/python/test_authika.py"
 (cd "$root/go" && go build -mod=readonly -o live ./cmd/live)
 (cd "$root/php" && composer install --no-interaction --no-plugins --no-scripts --no-dev)
-(cd "$root/java" && mvn -B verify)
+bash tests/java-verify.sh "$root/java"
