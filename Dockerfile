@@ -8,10 +8,14 @@ COPY crates ./crates
 COPY apps ./apps
 RUN cargo build --locked --release -p authika-server
 
-FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
-RUN groupadd --system authika && useradd --system --gid authika authika
-COPY --from=build /src/target/release/authika-server /usr/local/bin/authika-server
-USER authika
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime-files
+COPY tools/runtime-root.sh /runtime-root.sh
+RUN sh /runtime-root.sh
+
+FROM scratch
+COPY --from=runtime-files /runtime/ /
+COPY --chmod=0555 --from=build /src/target/release/authika-server /usr/local/bin/authika-server
+USER 65532:65532
 ENV AUTHIKA_BIND=0.0.0.0:8080
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/authika-server"]
