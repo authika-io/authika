@@ -54,3 +54,22 @@ for concurrent writes, rollback, cross-realm reuse, inactive realms and
 a closed pool. The persistence workflow also runs the SQL checks above.
 Authorization, confidential client support and runtime exposure remain
 subject to human security review.
+
+## Revoking sessions on account disablement (#76)
+
+Install through migration 0003 before running the account lifecycle tests.
+The repository updates the user and permanently revokes every unrevoked
+session for that realm and user in one transaction. Failure of either write
+rolls back both. The client cannot choose which sessions survive. Repeated
+disablement does not increment versions again. Reactivation requires fresh
+authentication. The retention hold still prevents physical deletion.
+
+Writers must lock the user and recheck active status during issuance. A
+concurrent refresh can contend for the same locks. Treat deadlock or an
+uncertain commit as failure, re-read authoritative state and retry the
+authorized disablement if needed. Do not rely on cached state. Independently
+issued bearer tokens require online revocation checks before runtime use.
+
+Run the ignored `postgres::users::tests::account_lifecycle` test against a
+disposable PostgreSQL 17 database. It exercises rollback on revision overflow,
+concurrent disablement, reactivation and the same session ID in two realms.
