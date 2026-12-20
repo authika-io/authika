@@ -35,7 +35,9 @@ jobs:
       - run: python3 tests/provenance.py
       - run: python3 tests/sbom.py
       - run: bash tests/signatures.sh
-      - run: node --test sdk/web/index.test.mjs
+      - run: |
+          bash tests/checkout-sdk.sh js "$RUNNER_TEMP/authika-js"
+          node --test "$RUNNER_TEMP/authika-js/index.test.mjs"
       - name: Build and verify the development stack
         timeout-minutes: 20
         run: |

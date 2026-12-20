@@ -19,7 +19,6 @@ jobs:
           source "$RUNNER_TEMP/sdk/bin/activate"
           cargo test --locked -p iam-core flow::tests
           cargo build --locked --example oidc
-          node --test sdk/web/index.test.mjs
-          if test -d sdk/python; then python -B sdk/python/test_authika.py; fi
-          if test -d sdk/node; then node --test sdk/node/index.test.mjs; fi
-          python -B tests/sdk_live.py
+          clients=$(mktemp -d)
+          bash tests/build-sdks.sh "$clients"
+          python -B tests/sdk_live.py "$clients"
