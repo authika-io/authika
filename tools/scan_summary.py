@@ -12,7 +12,9 @@ def field(value):
 
 def summarize(report):
     results = report["Results"]
-    if not any(row.get("Class") == "os-pkgs" for row in results):
+    packages = {pkg["Name"] for row in results if row.get("Class") == "os-pkgs"
+                for pkg in row.get("Packages", []) if pkg.get("Version")}
+    if not {"base-files", "libc6", "libgcc-s1", "gcc-12-base"} <= packages:
         raise ValueError("Missing runtime OS inventory")
     findings = []
     for row in results:

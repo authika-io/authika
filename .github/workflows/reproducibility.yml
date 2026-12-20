@@ -65,7 +65,7 @@ jobs:
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
             -v "$RUNNER_TEMP/image.tar:/input.tar:ro" \
             aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            image --input /input.tar --scanners vuln --severity HIGH,CRITICAL \
+            image --input /input.tar --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL \
             --exit-code 1 --format json > "$RUNNER_TEMP/trivy.json"
       - name: Summarize runtime vulnerabilities
         shell: bash
