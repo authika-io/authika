@@ -11,6 +11,9 @@ The runtime currently uses a packaged Linux base. Missing OS inventory,
 scanner errors and advisory database errors also block the job. The summary
 counts affected package and advisory pairs, including occurrences of the same
 advisory in several packages. Use the fixed-version count to plan base updates.
+The summary shows up to 100 package rows. Unavailable fields may be absent
+or outside the safe display format. Verify details in the artifact before
+choosing a fix. Run `python3 tests/scan_summary.py` for synthetic checks.
 Inspect the seven-day JSON artifact and job log together. Review a proposed exception privately with
 security maintainers, recording the image digest, advisory, mitigation, owner
 and expiry. No exception is enabled or automatically accepted.
