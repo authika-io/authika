@@ -4,7 +4,15 @@ Required checks: formatting, clippy, tests, dependency advisories, secret scanni
 ## Candidate verification
 
 On each architecture, the reproducibility workflow compares two uncached builds.
-It generates a CycloneDX inventory for one server and checks the other against it.
+For #47, open the run summary and check the commit and the SHA-256 values
+for `first` and `second` within each of X64 and ARM64. Both pairs must pass
+the byte comparison. The architectures can produce different binaries.
+The two builds share a runner, so this check establishes same-host repeatability
+only. A mismatch blocks the job. Keep both hashes and investigate the inputs
+before rerunning the same revision.
+
+The workflow then generates a CycloneDX inventory for one server and checks
+the other against it. Matching binaries alone cannot clear the scan gate.
 Trivy scans the exact first runtime image with its pinned base, via a read-only
 archive. High and critical findings, including unpatched findings, fail the job.
 The runtime currently uses a packaged Linux base. Missing OS inventory,

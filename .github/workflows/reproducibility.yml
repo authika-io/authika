@@ -35,8 +35,15 @@ jobs:
           docker build --no-cache -t authika:repro-second .
           second=$(docker create authika:repro-second)
           docker cp "$second:/usr/local/bin/authika-server" "$tmp/second"
-          sha256sum "$tmp/first" "$tmp/second"
+          hashes=$(cd "$tmp" && sha256sum first second)
+          {
+            printf '### Server binary comparison on %s for `%s`\n\n' "$RUNNER_ARCH" "$GITHUB_SHA"
+            printf '```text\n'
+            echo "$hashes"
+            printf '```\n\n'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           cmp "$tmp/first" "$tmp/second"
+          echo "The two server binaries are byte-identical." >> "$GITHUB_STEP_SUMMARY"
           python3 tools/sbom.py "$tmp/first" > "$tmp/server.cdx.json"
           python3 tools/sbom.py "$tmp/second" --verify "$tmp/server.cdx.json"
           sha256sum "$tmp/server.cdx.json"
