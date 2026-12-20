@@ -1,4 +1,5 @@
 //! Single-process admission control for a trusted realm and registered clients.
+pub mod failures;
 use crate::realm::RealmState;
 use std::{
     collections::HashMap,
