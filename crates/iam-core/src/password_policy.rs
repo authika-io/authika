@@ -26,7 +26,37 @@ pub enum Screening {
     Unavailable,
 }
 
+/// One trusted entry per applicable client, including explicit inheritance.
+#[derive(Clone, Copy)]
+pub struct ClientConstraint {
+    pub realm: Uuid,
+    pub client: Uuid,
+    pub minimum: Option<usize>,
+}
+
 impl PasswordPolicy {
+    /// Resolve once for the whole account, independent of the requesting client.
+    /// None means that the authoritative lookup failed.
+    pub fn for_account(
+        &self,
+        constraints: Option<&[ClientConstraint]>,
+    ) -> Result<Self, PolicyError> {
+        let mut seen = std::collections::HashSet::new();
+        let mut minimum = self.minimum;
+        for rule in constraints.ok_or(PolicyError::InvalidConfiguration)? {
+            if rule.realm != self.realm || rule.client.is_nil() || !seen.insert(rule.client) {
+                return Err(PolicyError::InvalidConfiguration);
+            }
+            if let Some(value) = rule.minimum {
+                if !(self.minimum..=LIMIT).contains(&value) {
+                    return Err(PolicyError::InvalidConfiguration);
+                }
+                minimum = minimum.max(value);
+            }
+        }
+        Self::new(self.realm, minimum)
+    }
+
     pub fn new(realm: Uuid, minimum: usize) -> Result<Self, PolicyError> {
         if realm.is_nil() || !(FLOOR..=LIMIT).contains(&minimum) {
             return Err(PolicyError::InvalidConfiguration);
@@ -153,5 +183,71 @@ mod tests {
             assert_eq!(strict.join().unwrap(), Err(PolicyError::Rejected));
             assert_eq!(default.join().unwrap(), Ok(()));
         });
+    }
+
+    #[test]
+    fn account_floor_is_independent_of_client_order_and_entry_point() {
+        let base = PasswordPolicy::new(EAST, 16).unwrap();
+        let strict = ClientConstraint {
+            realm: EAST,
+            client: Uuid::from_u128(3),
+            minimum: Some(24),
+        };
+        let default = ClientConstraint {
+            client: Uuid::from_u128(4),
+            minimum: None,
+            ..strict
+        };
+        for entries in [[strict, default], [default, strict]] {
+            let shared = base.for_account(Some(&entries)).unwrap();
+            std::thread::scope(|scope| {
+                for _ in 0..2 {
+                    scope.spawn(|| {
+                        assert_eq!(
+                            shared.check_change(
+                                EAST,
+                                Active,
+                                None,
+                                &"x".repeat(23),
+                                |_| unreachable!()
+                            ),
+                            Err(PolicyError::Rejected)
+                        );
+                        assert_eq!(
+                            shared.check_change(EAST, Active, None, &"x".repeat(24), |_| {
+                                Screening::Clear
+                            }),
+                            Ok(())
+                        );
+                    });
+                }
+            });
+        }
+        assert_eq!(base.for_account(Some(&[])).unwrap().minimum, 16);
+        for entries in [
+            None,
+            Some(vec![strict, strict]),
+            Some(vec![ClientConstraint {
+                realm: WEST,
+                ..strict
+            }]),
+            Some(vec![ClientConstraint {
+                client: Uuid::nil(),
+                ..strict
+            }]),
+            Some(vec![ClientConstraint {
+                minimum: Some(15),
+                ..strict
+            }]),
+            Some(vec![ClientConstraint {
+                minimum: Some(257),
+                ..strict
+            }]),
+        ] {
+            assert!(matches!(
+                base.for_account(entries.as_deref()),
+                Err(PolicyError::InvalidConfiguration)
+            ));
+        }
     }
 }
