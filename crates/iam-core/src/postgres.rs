@@ -1,5 +1,7 @@
 //! Internal persistence adapter. The caller must enforce authorization.
 pub mod clients;
+#[cfg(test)]
+mod consistency;
 pub mod pool;
 pub mod users;
 use crate::realm::{RealmSlug, RealmState};

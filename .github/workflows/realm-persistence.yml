@@ -44,3 +44,4 @@ jobs:
           cargo test --locked -p iam-core postgres::users::tests::account_lifecycle -- --ignored --exact
           cargo test --locked -p iam-core postgres::tests::realm_lifecycle -- --ignored --exact
           cargo test --locked -p iam-core postgres::pool::tests::saturation_and_recovery -- --ignored --exact
+          cargo test --locked -p iam-core postgres::consistency::committed_state_across_nodes -- --ignored --exact
