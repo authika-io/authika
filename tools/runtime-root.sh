@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside the pinned Alpine builder. Never copy a dynamic binary into scratch.
 set -eu
-binary=target/release/authika-server
+binary=/server
 readelf -l -d "$binary" > /tmp/elf.txt
 if grep -Eq 'INTERP|NEEDED' /tmp/elf.txt; then
     echo "Expected a static server" >&2
