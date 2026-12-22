@@ -8,7 +8,7 @@ import unittest
 
 INVENTORY = {"Class": "os-pkgs", "Packages": [
     {"Name": name, "Version": "1"} for name in
-    ("base-files", "libc6", "libgcc-s1", "gcc-12-base")
+    ("musl", "musl-dev", "gcc", "libgcc")
 ]}
 
 

@@ -36,19 +36,16 @@ directly or trust checksums downloaded from the same unverified source.
 
 ## Minimal runtime inventory (#51)
 
-The packaging stage extracts the native loader, glibc, math and GCC runtime
-libraries from the pinned Bookworm image. Only these files, OS identifiers,
-package records, license notices, a numeric account and the server enter the
-final scratch stage. It contains no package manager or shell. Use HTTP probes
-and container logs for diagnosis. The current server needs no outbound HTTPS
-trust store. Review TLS roots and any new dynamic dependencies before adding
-outbound services. A new architecture requires an explicit loader path.
+The pinned Rust Alpine builder links the platform's musl and GCC archives
+statically. Disabling Rust's self-contained linker inputs ties the runtime
+inventory to the builder's actual APK versions. The build rejects an ELF
+interpreter or shared-library dependency. The scratch image contains the
+server, numeric account, OS metadata, license notices and selected APK
+records. It contains no shell, package manager or HTTPS trust store.
 
-The scanner requests the complete package list. The summary requires versioned
-records for base-files, libc6, libgcc-s1 and gcc-12-base. Retain the source
-package records even when only some files are shipped. Never remove an
-inventory entry to suppress a finding. Review package ownership and license
-obligations when changing the allowlist. Run both native Compose smoke tests
-and inspect both Trivy reports before accepting the change. If a probe fails,
-revert the packaging and inventory changes together and keep releases blocked
-until both architectures pass the security gate.
+The scan requires versioned records for musl, musl-dev, gcc and libgcc.
+These records conservatively cover build inputs for the linked code,
+including package files absent from scratch. Trivy cannot establish which
+functions were linked. High and critical findings still block acceptance.
+Review licensing and both native Compose and Trivy runs before adoption.
+Keep packaging and inventory changes together on rollback.
