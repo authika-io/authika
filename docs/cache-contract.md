@@ -15,3 +15,13 @@ password resolver must validate all applicable clients and the realm floor.
 
 Run `cargo test --locked -p iam-core --lib cache::` for synthetic checks.
 Runtime integration requires authorization and consistency review.
+
+## In-memory adapter (#242)
+
+Memory accepts 1 through 1,024 fixed-size entries per instance. It serializes
+operations with one mutex, scans a bounded queue and evicts the oldest entry
+after removing expired records. Replaying a live version never renews its
+deadline. Conflicting values for a resident version are errors. Immutability
+across evictions is a store guarantee. A poisoned lock reports unavailable.
+The shared bound provides no per-tenant capacity guarantee. Measure contention
+and review tenant quotas before runtime use.
