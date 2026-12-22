@@ -19,6 +19,8 @@ Simple self-hosting, open standards, extensible authentication, transparent Keyc
 
 See [roadmap](ROADMAP.md), [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), [governance](GOVERNANCE.md) and [funding](FUNDING.md). Track work in GitHub Issues. No installation or performance claims are made yet.
 
+Try the [Keycloak dry run and rollback rehearsal](docs/migration-compatibility.md) with synthetic data.
+
 ## Developer quick start
 From the repository root, start the health-only server with Rust via rustup
 and a C toolchain. Docker and a database are optional for this path.
