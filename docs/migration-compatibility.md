@@ -332,3 +332,18 @@ untrusted ledger. Exit 1 indicates refusal or unavailable input and exit
 2 indicates invalid arguments. Run `python3 tests/migration_cli.py` for
 recovery, concurrent replay, redaction and approval checks. Applying any
 migration still requires a reviewed target contract and authorization.
+
+## Maximum-size counting benchmark (#204)
+
+Run `python3 -B tests/migration_volume.py` on Linux. CI runs this on both
+architectures. The test generates 10,000 synthetic users, refuses 10,001
+and a foreign realm, then launches a new CLI process per batch. It retries
+a lost response across a missing target file and checks that four committed
+batches account for every user exactly once. Target bytes must stay unchanged.
+
+The 128 MiB regression budget covers the largest child process RSS. Each
+batch still loads and validates the entire bounded export. Throughput counts
+unique records per wall second including process starts, outage and replay,
+excluding setup and approval. Replay latency measures the successful retry.
+Timings depend on the runner and are informational. This measures offline
+counting only. It cannot predict database import or network performance.
