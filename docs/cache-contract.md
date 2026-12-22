@@ -25,3 +25,18 @@ deadline. Conflicting values for a resident version are errors. Immutability
 across evictions is a store guarantee. A poisoned lock reports unavailable.
 The shared bound provides no per-tenant capacity guarantee. Measure contention
 and review tenant quotas before runtime use.
+
+## Committed revisions (#244)
+
+Feed after_commit only from trusted committed change receipts. Pass an
+authoritative revision reader scoped to that event. A rollback must emit
+nothing. Reject invalid transitions, unauthorized scopes and versions ahead
+of the store. On outage retry the receipt. Duplicate or delayed events can
+remove only superseded versions from that client in that realm.
+
+Use checked_read for versioned candidates. It resolves current access and
+revision before and after a hit. Lost events or late inserts can leave old
+entries resident but cannot make a current lookup select them. A miss still
+requires a fresh authorized read. On denial, outage or conflict stop and
+discard the candidate. A later write must compare the returned version in
+its own transaction. No event transport or production reader is installed.
