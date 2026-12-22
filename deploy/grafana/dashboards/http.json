@@ -1,0 +1,317 @@
+{
+  "uid": "authika-http",
+  "title": "Authika HTTP health",
+  "description": "Aggregate HTTP service health across one isolated scrape job. Times are UTC.",
+  "version": 1,
+  "schemaVersion": 39,
+  "editable": false,
+  "timezone": "utc",
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "links": [],
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP availability",
+      "description": "Successful responses divided by observed requests over five minutes. Idle windows have no ratio.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Success ratio",
+          "expr": "sum(rate(authika_http_requests_total{job=\"authika\",outcome=\"success\"}[5m])) / (sum(rate(authika_http_requests_total{job=\"authika\"}[5m])) > 0)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Scrape health",
+      "description": "Fraction of discovered targets with a successful scrape. A missing job leaves a gap.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Reachable targets",
+          "expr": "avg(up{job=\"authika\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP latency",
+      "description": "Five-minute request latency across all instances. A missing or empty histogram has no percentile.",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "p50",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(authika_http_duration_seconds_bucket{job=\"authika\"}[5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(authika_http_duration_seconds_bucket{job=\"authika\"}[5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "legendFormat": "p99",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(authika_http_duration_seconds_bucket{job=\"authika\"}[5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Concurrent requests",
+      "description": "Current fleet demand and the largest per-process peak since startup. Peaks reset on process restart.",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Current total",
+          "expr": "sum(authika_http_in_flight{job=\"authika\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "legendFormat": "Highest instance peak",
+          "expr": "max(authika_http_peak_in_flight{job=\"authika\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Throughput",
+      "description": "Average request and failure rates over five minutes.",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Requests",
+          "expr": "sum(rate(authika_http_requests_total{job=\"authika\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "legendFormat": "Failures",
+          "expr": "sum(rate(authika_http_requests_total{job=\"authika\",outcome=\"failure\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Scrape coverage",
+      "description": "Compare discovered targets to reachable targets. An absent series does not imply zero.",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "authika-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data",
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Discovered",
+          "expr": "count(up{job=\"authika\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "legendFormat": "Reachable",
+          "expr": "sum(up{job=\"authika\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "authika-prometheus"
+          },
+          "range": true,
+          "instant": false
+        }
+      ]
+    }
+  ]
+}
