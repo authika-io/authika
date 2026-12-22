@@ -226,7 +226,7 @@ The file excludes raw names, identifiers, paths and diagnostics. Counts
 can still reveal sensitive information. Keep these files private and use
 synthetic inputs only.
 
-Approval always reads `not_requested`. The checker has no authenticated
+Standalone preview approval always reads `not_requested`. The checker has no authenticated
 reviewer or apply operation. The local owner can change or remove these
 files. Before enabling writes, require human security review of authenticated
 approval bound to a plan digest, persistent realm identity, access controls
@@ -337,3 +337,22 @@ untrusted ledger. Exit 1 indicates refusal or unavailable input and exit
 2 indicates invalid arguments. Run `python3 tests/migration_cli.py` for
 recovery, concurrent replay, redaction and approval checks. Applying any
 migration still requires a reviewed target contract and authorization.
+
+## Local checkpoint audit (#196)
+
+Each new private counting ledger belongs to a single fingerprint that binds
+the validated realm, export and target. Its events table records UTC time,
+cursor, action and outcome. Start records confirmed for a matching Keycloak
+plan ID or not_requested for the projection API. Confirmation is a local
+operator acknowledgement only. No actor identity is inferred.
+
+A count event commits with the batch and cursor. Replays produce no duplicate
+event. An unavailable event table or a mismatch between the latest event and
+job cursor stops recovery. Preserve older ledgers without events for review
+and start a new counting job after checking the inputs again. No automatic
+backfill is possible because prior confirmations cannot be reconstructed.
+
+Rejected requests do not change the ledger. Local events cannot prove who
+made a request or detect all tampering. Production approval, denied-attempt
+logging and durable audit retention still require security review.
+Run `python3 tests/checkpoints.py` and `python3 tests/migration_cli.py`.

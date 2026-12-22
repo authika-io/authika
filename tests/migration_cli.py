@@ -1,6 +1,8 @@
 """Black-box checks for the offline migration command."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -39,6 +41,9 @@ class MigrationCLI(unittest.TestCase):
         plan = self.call("dry-run", *self.inputs)
         self.assertFalse(self.ledger.exists())
         self.call("start", *self.job, "--approve", plan["plan_id"])
+        with closing(sqlite3.connect(self.ledger)) as db:
+            events = db.execute("SELECT cursor, action, outcome FROM events").fetchall()
+            self.assertEqual(events, [(0, "start", "confirmed")])
         self.assertEqual(self.ledger.stat().st_mode & 0o077, 0)
         self.call("start", *self.job, "--approve", plan["plan_id"], status=1)
         with ThreadPoolExecutor(2) as pool:

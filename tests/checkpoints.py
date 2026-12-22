@@ -30,6 +30,21 @@ class Checkpoints(unittest.TestCase):
         self.args = (self.path, self.source, self.target)
         self.assertEqual(start(*self.args, "east"), Progress(0, 3))
 
+    def test_audit_outage_blocks_progress(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("""CREATE TRIGGER stop BEFORE INSERT ON events
+                          BEGIN SELECT RAISE(ABORT, 'private marker'); END""")
+            with self.assertRaisesRegex(ValueError, "^cannot resume preview$"):
+                resume(*self.args, "east", 0)
+            self.assertEqual(db.execute("SELECT cursor FROM job").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT * FROM batches").fetchall(), [])
+            db.execute("DROP TRIGGER stop")
+            self.assertEqual(resume(*self.args, "east", 0), Progress(3, 3))
+            with db:
+                db.execute("DELETE FROM events WHERE cursor=3")
+            with self.assertRaisesRegex(ValueError, "^cannot resume preview$"):
+                resume(*self.args, "east", 0)
+
     def test_interruption_rolls_back_both_effects(self):
         self.assertEqual(resume(*self.args, "east", 0, 1), Progress(1, 3))
         with closing(sqlite3.connect(self.path)) as db:
@@ -50,6 +65,10 @@ class Checkpoints(unittest.TestCase):
         for cursor in (2, 2, 3):
             self.assertEqual(resume(*self.args, "east", cursor), Progress(3, 3))
         with closing(sqlite3.connect(self.path)) as db:
+            events = db.execute("SELECT cursor, action, outcome FROM events ORDER BY cursor")
+            self.assertEqual(events.fetchall(), [(0, "start", "not_requested"),
+                                                 (2, "count", "committed"),
+                                                 (3, "count", "complete")])
             self.assertEqual(db.execute("SELECT * FROM batches ORDER BY start").fetchall(),
                              [(0, 1, 1, 0), (2, 0, 0, 1)])
         with self.assertRaises(ValueError):
