@@ -6,7 +6,13 @@ RUN expected=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml) && \
     test "$(rustc --version | cut -d ' ' -f 2)" = "$expected"
 COPY crates ./crates
 COPY apps ./apps
-RUN RUSTFLAGS="-C link-self-contained=no -C target-feature=+crt-static" cargo build --locked --release -p authika-server
+# Explicit target keeps static flags away from host-side procedural macros.
+RUN target=$(rustc -vV | sed -n 's/^host: //p') && \
+    mkdir /unwind && \
+    cp "$(rustc --print target-libdir)/self-contained/libunwind.a" /unwind/ && \
+    RUSTFLAGS="-C link-self-contained=no -C target-feature=+crt-static -L native=/unwind" \
+    cargo build --locked --release --target "$target" -p authika-server && \
+    cp "target/$target/release/authika-server" /server
 
 COPY tools/runtime-root.sh /runtime-root.sh
 RUN sh /runtime-root.sh
@@ -14,7 +20,7 @@ RUN sh /runtime-root.sh
 FROM scratch
 COPY packaging/licenses/ /usr/share/licenses/runtime/
 COPY --from=build /runtime/ /
-COPY --chmod=0555 --from=build /src/target/release/authika-server /usr/local/bin/authika-server
+COPY --chmod=0555 --from=build /server /usr/local/bin/authika-server
 USER 65532:65532
 ENV AUTHIKA_BIND=0.0.0.0:8080
 EXPOSE 8080
