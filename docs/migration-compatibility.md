@@ -1,5 +1,55 @@
 # Keycloak migration compatibility — proposed contract
 
+## Try a migration without writing identities
+
+**No upstream Keycloak release is certified for import.** Only the synthetic
+single-realm JSON subset below and Authika target schema version 1 are tested.
+The snapshot number is a target revision, never a Keycloak version. There is
+no live connector, apply command or production rollback. Use generated data
+only. A real export can contain credentials even when users are disabled.
+
+From the repository root with Python 3.11 or later, run the following as an
+operator authorized for the synthetic east realm.
+
+```bash
+fixtures=tests/fixtures/migration
+python3 -B -m tools.migration.cli discover east "$fixtures/keycloak-east.json"
+python3 -B -m tools.migration.cli dry-run east "$fixtures/keycloak-east.json" "$fixtures/target-east.json" --snapshot 7
+```
+
+Expect two records and a plan ID on the second command. Keep that ID private.
+No checkpoint is needed. Try snapshot 8 or realm west with the same files.
+The CLI should refuse with exit 1 and no plan. Restore the matching inputs
+and rerun discovery before reviewing a new plan. Never edit a revision to
+force a match. See the offline CLI section for counting and recovery.
+
+### Rehearse rollback
+
+A dry run leaves nothing to undo. To practice recovery separately, use this
+Python session with a simulated receipt for one created user. The function
+returns a new snapshot. The existing west user and original input survive.
+
+```pycon
+>>> from tools.migration.preview import Record, simulate_rollback
+>>> east, west = ("east", "user", "u1"), ("west", "user", "u1")
+>>> receipt = {east: Record("Aster", 1, "demo")}
+>>> current = receipt | {west: Record("Aster", 1, None)}
+>>> after = simulate_rollback("demo", receipt, current, set(), realm="east")
+>>> after == {west: current[west]} and east in current
+True
+>>> changed = current | {east: Record("Aster", 2, "demo")}
+>>> simulate_rollback("demo", receipt, changed, set(), realm="east")
+Traceback (most recent call last):
+...
+ValueError: missing or changed record
+
+```
+
+On refusal preserve the receipt, check revisions and references with the
+realm owner, and stop. Never delete records by matching usernames. Run
+`python3 tests/migration_fixtures.py` to verify this example and the
+cross-realm, concurrency and refusal cases.
+
 Read-only discovery and dry run precede any writes. No real identity data in fixtures. M1 persistence and security review are prerequisites for implementation.
 
 | Source | Target | Dry-run behavior |

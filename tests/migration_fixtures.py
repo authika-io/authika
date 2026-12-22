@@ -1,6 +1,7 @@
 """Offline regression scenarios for the checked-in synthetic exports."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import doctest
 import json
 from pathlib import Path
 import subprocess
@@ -16,6 +17,12 @@ from tools.migration.preview import Record, load, rollback_plan, rows, simulate_
 
 
 class Fixtures(unittest.TestCase):
+    def test_rollback_guide(self):
+        result = doctest.testfile(str(ROOT / "docs/migration-compatibility.md"),
+                                  module_relative=False, encoding="utf-8")
+        self.assertGreaterEqual(result.attempted, 8)
+        self.assertEqual(result.failed, 0)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
