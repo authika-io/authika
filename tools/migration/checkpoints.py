@@ -56,6 +56,15 @@ def start(path, source, target, realm, *, snapshot=None, approval=None):
             db.execute("""CREATE TABLE batches (
                 start INTEGER PRIMARY KEY, users INTEGER, clients INTEGER, roles INTEGER
             )""")
+            # One private ledger per scoped fingerprint. Never copy identifiers
+            # or approval material into the event stream.
+            db.execute("""CREATE TABLE events (
+                cursor INTEGER PRIMARY KEY, action TEXT NOT NULL, outcome TEXT NOT NULL,
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            approval_state = "confirmed" if snapshot is not None else "not_requested"
+            db.execute("INSERT INTO events(cursor, action, outcome) VALUES (0, 'start', ?)",
+                       (approval_state,))
         return Progress(0, len(items))
     except (ValueError, RecursionError, OSError, sqlite3.Error):
         raise ValueError("cannot start preview") from None
@@ -75,6 +84,9 @@ def resume(path, source, target, realm, expected, batch_size=100, *, snapshot=No
             cursor = jobs[0][1]
             if type(cursor) is not int or not expected <= cursor <= len(items):
                 raise ValueError("invalid cursor")
+            latest = db.execute("SELECT MAX(cursor) FROM events").fetchone()
+            if latest != (cursor,):
+                raise ValueError("missing checkpoint event")
             if expected == cursor and cursor < len(items):
                 batch = items[cursor:cursor + batch_size]
                 kinds = [row["kind"] for row in batch]
@@ -82,6 +94,9 @@ def resume(path, source, target, realm, expected, batch_size=100, *, snapshot=No
                            (cursor, kinds.count("user"), kinds.count("client"), kinds.count("role")))
                 cursor += len(batch)
                 db.execute("UPDATE job SET cursor = ?", (cursor,))
+                outcome = "complete" if cursor == len(items) else "committed"
+                db.execute("INSERT INTO events(cursor, action, outcome) VALUES (?, 'count', ?)",
+                           (cursor, outcome))
         return Progress(cursor, len(items))
     except (ValueError, RecursionError, OSError, sqlite3.Error):
         raise ValueError("cannot resume preview") from None
