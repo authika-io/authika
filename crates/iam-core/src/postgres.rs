@@ -1,11 +1,12 @@
 //! Internal persistence adapter. The caller must enforce authorization.
 pub mod clients;
+pub mod pool;
 pub mod users;
 use crate::realm::{RealmSlug, RealmState};
 use clients::PublicClient;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+use pool::PoolLimits;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use sqlx::PgPool;
-use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -160,9 +161,15 @@ impl RealmRepository {
     }
 
     pub async fn connect(options: PgConnectOptions) -> Result<Self, RepositoryError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(10)
-            .acquire_timeout(Duration::from_secs(5))
+        Self::connect_with_limits(options, PoolLimits::default()).await
+    }
+
+    pub async fn connect_with_limits(
+        options: PgConnectOptions,
+        limits: PoolLimits,
+    ) -> Result<Self, RepositoryError> {
+        let pool = limits
+            .options()
             .connect_with(options.ssl_mode(PgSslMode::VerifyFull))
             .await
             .map_err(|_| RepositoryError::Internal)?;
@@ -277,8 +284,9 @@ mod tests {
     pub(super) async fn local_repo(options: PgConnectOptions) -> RealmRepository {
         assert_eq!(options.get_host(), "127.0.0.1");
         assert!(options.get_socket().is_none());
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
+        let pool = PoolLimits::new(1, std::time::Duration::from_secs(5))
+            .unwrap()
+            .options()
             .connect_with(options.ssl_mode(PgSslMode::Disable))
             .await
             .unwrap();
