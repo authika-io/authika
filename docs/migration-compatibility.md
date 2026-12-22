@@ -312,6 +312,11 @@ inputs=(east "$fixtures/keycloak-east.json" "$fixtures/target-east.json" --snaps
 "${cli[@]}" dry-run "${inputs[@]}"
 ```
 
+Dry run prints the count-v1 operation, target snapshot, user and client
+counts, total records and plan ID. It creates no ledger and writes neither
+input. Object key order and spacing are ignored. Array order matters for
+checkpoint positions. A stale snapshot or missing target produces no plan.
+
 Check the export, target, snapshot and record count before copying the
 returned plan ID into the approval prompt. The ID binds the full parsed
 inputs and realm to this counting job. Treat it as sensitive metadata.

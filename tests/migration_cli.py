@@ -53,6 +53,35 @@ class MigrationCLI(unittest.TestCase):
         self.target.write_bytes(original)
         self.assertEqual(self.call("resume", *self.job, "--expected", "1")["committed"], 2)
 
+    def test_repeatable_read_only_plan(self):
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns)
+                  for p in (self.source, self.target)}
+        with ThreadPoolExecutor(2) as pool:
+            calls = [pool.submit(self.call, "dry-run", *self.inputs) for _ in range(2)]
+            first, second = [call.result() for call in calls]
+        self.assertEqual(first, second)
+        digest = first.pop("plan_id")
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        self.assertEqual(first, {"operation": "count-v1", "snapshot": 7, "records": 2,
+                                 "by_kind": {"client": 1, "user": 1}})
+        self.assertEqual(set(self.source.parent.iterdir()), set(before))
+        for path, state in before.items():
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), state)
+
+        export = json.loads(self.source.read_bytes())
+        self.source.write_text(json.dumps(export, sort_keys=True))
+        self.assertEqual(self.call("dry-run", *self.inputs)["plan_id"], digest)
+        target = json.loads(self.target.read_bytes())
+        target["snapshot"] = 8
+        self.target.write_text(json.dumps(target))
+        self.call("dry-run", *self.inputs, status=1)
+        updated = [*self.inputs[:-1], "8"]
+        self.assertNotEqual(self.call("dry-run", *updated)["plan_id"], digest)
+        self.call("start", *updated, "--ledger", self.ledger, "--approve", digest, status=1)
+        self.assertFalse(self.ledger.exists())
+        self.target.unlink()
+        self.call("dry-run", *updated, status=1)
+
     def test_plan_and_scope(self):
         self.call("discover", "west", self.source, status=1)
         self.call("dry-run", "west", *self.inputs[1:], status=1)
