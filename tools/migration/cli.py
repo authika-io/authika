@@ -44,7 +44,16 @@ def execute(args):
     inputs = (args.source, args.target, args.realm)
     if args.action == "dry-run":
         digest, items = checkpoints.validated_projection(*inputs, args.snapshot)
-        return {"plan_id": digest.hex(), "records": len(items)}
+        counts = {"user": 0, "client": 0}
+        for item in items:
+            counts[item["kind"]] += 1
+        return {
+            "operation": "count-v1",
+            "snapshot": args.snapshot,
+            "by_kind": counts,
+            "plan_id": digest.hex(),
+            "records": len(items),
+        }
 
     if args.ledger.is_symlink():
         raise ValueError("invalid ledger")
