@@ -8,7 +8,10 @@ COPY crates ./crates
 COPY apps ./apps
 # Explicit target keeps static flags away from host-side procedural macros.
 RUN target=$(rustc -vV | sed -n 's/^host: //p') && \
-    RUSTFLAGS="-C link-self-contained=no -C target-feature=+crt-static" cargo build --locked --release --target "$target" -p authika-server && \
+    mkdir /unwind && \
+    cp "$(rustc --print target-libdir)/self-contained/libunwind.a" /unwind/ && \
+    RUSTFLAGS="-C link-self-contained=no -C target-feature=+crt-static -L native=/unwind" \
+    cargo build --locked --release --target "$target" -p authika-server && \
     cp "target/$target/release/authika-server" /server
 
 COPY tools/runtime-root.sh /runtime-root.sh

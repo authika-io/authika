@@ -37,8 +37,9 @@ directly or trust checksums downloaded from the same unverified source.
 ## Minimal runtime inventory (#51)
 
 The pinned Rust Alpine builder links the platform's musl and GCC archives
-statically. Disabling Rust's self-contained linker inputs ties the runtime
-inventory to the builder's actual APK versions. The build rejects an ELF
+statically. Only the unwind archive comes from the pinned Rust toolchain.
+Its license ships alongside the musl and GCC notices. Excluding Rust’s other
+bundled archives keeps the libc inventory tied to the builder's APK versions. The build rejects an ELF
 interpreter or shared-library dependency. The scratch image contains the
 server, numeric account, OS metadata, license notices and selected APK
 records. It contains no shell, package manager or HTTPS trust store.
