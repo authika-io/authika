@@ -26,6 +26,9 @@ use std::{
 };
 use url::Url;
 
+#[path = "oidc/services.rs"]
+mod services;
+
 const HOST: &str = "127.0.0.1:8081";
 const CALLBACK: &str = "http://127.0.0.1:9000/callback";
 type Tenant = Arc<Realm>;
@@ -43,6 +46,7 @@ struct Realm {
     issuer: String,
     client: String,
     user: String,
+    accounts: Option<services::Accounts>,
     key: EncodingKey,
     kid: String,
     store: Mutex<Store>,
@@ -59,6 +63,7 @@ struct Store {
     disabled: HashSet<Principal>,
     codes: HashMap<String, Code>,
     sessions: Vec<Session>,
+    service_tokens: HashMap<String, Instant>,
 }
 struct Code {
     challenge: String,
@@ -75,13 +80,16 @@ struct Session {
     access_exp: Instant,
 }
 impl Store {
-    // Each demo realm has exactly one user and one client. All grants
+    // Each demo realm has one user and one public client. Browser grants
     // depend on both. Serialize changes with issuance and refresh.
     fn set_enabled(&mut self, principal: Principal, enabled: bool) {
         if enabled {
             self.disabled.remove(&principal);
         } else {
             self.disabled.insert(principal);
+            if principal == Principal::Realm {
+                self.service_tokens.clear();
+            }
             self.codes.clear();
             self.sessions.clear();
         }
@@ -97,6 +105,7 @@ impl Store {
     }
 
     fn prune(&mut self, now: Instant) {
+        self.service_tokens.retain(|_, expiry| *expiry > now);
         self.codes.retain(|_, c| c.until > now);
         self.sessions.retain(|s| s.until > now && s.idle > now);
     }
@@ -107,24 +116,30 @@ struct Metadata {
     authorization_endpoint: String,
     token_endpoint: String,
     revocation_endpoint: String,
-    revocation_endpoint_auth_methods_supported: [&'static str; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    introspection_endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    introspection_endpoint_auth_methods_supported: Option<[&'static str; 1]>,
+    revocation_endpoint_auth_methods_supported: Vec<&'static str>,
     jwks_uri: String,
     userinfo_endpoint: String,
     response_types_supported: [&'static str; 1],
     subject_types_supported: [&'static str; 1],
     id_token_signing_alg_values_supported: [&'static str; 1],
     code_challenge_methods_supported: [&'static str; 1],
-    token_endpoint_auth_methods_supported: [&'static str; 1],
-    grant_types_supported: [&'static str; 2],
-    scopes_supported: [&'static str; 1],
+    token_endpoint_auth_methods_supported: Vec<&'static str>,
+    grant_types_supported: Vec<&'static str>,
+    scopes_supported: Vec<&'static str>,
 }
 async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
     let issuer = r.issuer.clone();
-    Json(Metadata {
+    let mut metadata = Metadata {
+        introspection_endpoint: None,
+        introspection_endpoint_auth_methods_supported: None,
         authorization_endpoint: format!("{issuer}/authorize"),
         token_endpoint: format!("{issuer}/token"),
         revocation_endpoint: format!("{issuer}/revoke"),
-        revocation_endpoint_auth_methods_supported: ["none"],
+        revocation_endpoint_auth_methods_supported: vec!["none"],
         jwks_uri: format!("{issuer}/keys"),
         userinfo_endpoint: format!("{issuer}/userinfo"),
         issuer,
@@ -132,10 +147,23 @@ async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
         code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["none"],
-        grant_types_supported: ["authorization_code", "refresh_token"],
-        scopes_supported: ["openid"],
-    })
+        token_endpoint_auth_methods_supported: vec!["none"],
+        grant_types_supported: vec!["authorization_code", "refresh_token"],
+        scopes_supported: vec!["openid"],
+    };
+    if r.accounts.is_some() {
+        metadata.introspection_endpoint = Some(format!("{}/introspect", r.issuer));
+        metadata.introspection_endpoint_auth_methods_supported = Some(["client_secret_basic"]);
+        metadata
+            .token_endpoint_auth_methods_supported
+            .push("client_secret_basic");
+        metadata
+            .revocation_endpoint_auth_methods_supported
+            .push("client_secret_basic");
+        metadata.grant_types_supported.push("client_credentials");
+        metadata.scopes_supported.push(services::READ);
+    }
+    Json(metadata)
 }
 async fn keys(State(r): State<Tenant>) -> Json<JwkSet> {
     let mut jwk = Jwk::from_encoding_key(&r.key, Algorithm::RS256).unwrap();
@@ -143,6 +171,7 @@ async fn keys(State(r): State<Tenant>) -> Json<JwkSet> {
     Json(JwkSet { keys: vec![jwk] })
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Request {
     client_id: String,
     redirect_uri: String,
@@ -197,8 +226,10 @@ async fn authorize(
     Ok(Redirect::to(url.as_str()))
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Exchange {
-    client_id: String,
+    client_id: Option<String>,
+    scope: Option<String>,
     grant_type: String,
     code: Option<String>,
     redirect_uri: Option<String>,
@@ -228,8 +259,11 @@ async fn token(
     form: Result<Form<Exchange>, FormRejection>,
 ) -> Result<Json<Tokens>, Error> {
     let Form(q) = form.map_err(|_| error("invalid_request"))?;
-    if r.client != q.client_id {
+    if Some(&r.client) != q.client_id.as_ref() {
         return Err(error("invalid_client"));
+    }
+    if q.scope.as_deref().is_some_and(|s| s != "openid") {
+        return Err(error("invalid_scope"));
     }
     let mut store = r.store.lock().unwrap();
     let now = Instant::now();
@@ -320,8 +354,9 @@ async fn token(
     Ok(Json(tokens))
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Revocation {
-    client_id: String,
+    client_id: Option<String>,
     token: String,
     client_secret: Option<String>,
     #[serde(rename = "token_type_hint")]
@@ -339,7 +374,7 @@ async fn revoke(
         return Err(error("invalid_request"));
     }
     let mut store = r.store.lock().unwrap();
-    if q.client_id != r.client
+    if q.client_id.as_ref() != Some(&r.client)
         || headers.contains_key("authorization")
         || q.client_secret.is_some()
         || store.disabled.contains(&Principal::Realm)
@@ -412,6 +447,7 @@ fn fixture(name: &str) -> Tenant {
         issuer: format!("http://{HOST}/{name}"),
         client: format!("{name}-web"),
         user: format!("{name}-alice"),
+        accounts: None,
         key,
         kid: random(),
         store: Mutex::default(),
@@ -440,8 +476,9 @@ fn routes(realm: Tenant) -> Router {
         .route("/.well-known/openid-configuration", get(discover))
         .route("/keys", get(keys))
         .route("/authorize", get(authorize))
-        .route("/token", post(token))
-        .route("/revoke", post(revoke))
+        .route("/token", post(services::exchange))
+        .route("/revoke", post(services::revocation))
+        .route("/introspect", post(services::inspect))
         .route("/userinfo", get(userinfo))
         .route("/logout", post(logout))
         .route_layer(axum::middleware::from_fn_with_state(
@@ -478,8 +515,18 @@ fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
 
 #[tokio::main]
 async fn main() {
-    let east = fixture("east");
-    let west = fixture("west");
+    let listener = tokio::net::TcpListener::bind(HOST).await.unwrap();
+    let mut east = fixture("east");
+    let mut west = fixture("west");
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => (),
+        [flag] if flag == "--console" => (),
+        #[cfg(unix)]
+        [flag, file] if flag == "--service-file" => services::provision(file, &mut east, &mut west)
+            .expect("cannot create private demo file"),
+        _ => panic!("expected --console or --service-file NEW_PATH (Unix)"),
+    }
     let app = Router::new()
         .nest("/east", routes(east.clone()))
         .nest("/west", routes(west.clone()))
@@ -490,7 +537,6 @@ async fn main() {
                 res
             },
         ));
-    let listener = tokio::net::TcpListener::bind(HOST).await.unwrap();
     if std::env::args().nth(1).as_deref() == Some("--console") {
         std::thread::spawn(move || {
             for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -528,7 +574,8 @@ mod tests {
 
     fn exchange(tenant: &Tenant, code: String) -> Result<Form<Exchange>, FormRejection> {
         Ok(Form(Exchange {
-            client_id: tenant.client.clone(),
+            client_id: Some(tenant.client.clone()),
+            scope: None,
             grant_type: "authorization_code".into(),
             code: Some(code),
             redirect_uri: Some(CALLBACK.into()),
@@ -570,7 +617,8 @@ mod tests {
                 .await
                 .is_err());
             let refresh = Form(Exchange {
-                client_id: east.client.clone(),
+                client_id: Some(east.client.clone()),
+                scope: None,
                 grant_type: "refresh_token".into(),
                 code: None,
                 redirect_uri: None,

@@ -51,8 +51,8 @@ def exercise(command, realm, rotate):
 
 
 @contextmanager
-def local_issuer(binary="target/debug/examples/oidc"):
-    with subprocess.Popen([binary]) as issuer:
+def local_issuer(binary="target/debug/examples/oidc", *args):
+    with subprocess.Popen([binary, *args]) as issuer:
         try:
             for _ in range(100):
                 if issuer.poll() is not None:

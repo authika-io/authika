@@ -125,3 +125,33 @@ Run `cargo test --locked --example oidc` to check invalid realm paths,
 concurrent requests, foreign host headers and revocation on disablement.
 The trusted terminal controls synthetic fixtures only. Dynamic issuer
 registration and administrative authorization remain outside the demo.
+
+## Optional machine clients and introspection (#82, #97, #102)
+
+On Unix, create a private directory with `mktemp -d` outside the checkout.
+Start the synthetic issuer with `target/debug/examples/oidc --service-file
+DIRECTORY/clients`, substituting that directory. The path must be new.
+The issuer creates a mode 0600 file with four `client_id:secret` lines.
+Read only the required line in a trusted local client and delete the file
+after provisioning. Never log the lines or pass them on a command line.
+Restarting invalidates all credentials and grants. Without this option,
+discovery advertises only the public flow.
+
+Use HTTP Basic with the matching line and form-encoded POST requests.
+
+* `east-service` sends `grant_type=client_credentials&scope=demo.read` to
+  `/east/token`. The opaque bearer expires after 120 seconds. It has no
+  user identity, refresh token or access to UserInfo. At 128 outstanding
+  service tokens the realm refuses issuance until expiry or revocation.
+* Only `east-inspector` can submit `token` to `/east/introspect`. Active
+  access tokens disclose only status, client ID and scope. Unknown, foreign,
+  expired, revoked and refresh tokens return only `{"active":false}`.
+* The service can submit `token` to `/east/revoke` for its own grants.
+  The public client still uses its client ID without credentials. A request
+  for another client's token has no effect. West uses separate credentials.
+
+Run `python3 -B tests/oidc_services.py target/debug/examples/oidc` with
+the same verifier environment and the issuer stopped. The suite starts its
+own issuer. This fixture uses local HTTP, synthetic registrations and
+in-memory state. Human review of client authentication, authorization,
+secret delivery and persistence is required before runtime use.
