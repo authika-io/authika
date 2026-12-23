@@ -155,3 +155,18 @@ the same verifier environment and the issuer stopped. The suite starts its
 own issuer. This fixture uses local HTTP, synthetic registrations and
 in-memory state. Human review of client authentication, authorization,
 secret delivery and persistence is required before runtime use.
+
+## Session binding and logout (#95, #96, #98, #101)
+
+UserInfo returns only the subject of a current, realm-local OpenID session.
+Each access token belongs to one session. Rotation replaces the access
+token and refresh token together. Reusing or revoking a spent refresh
+token invalidates the entire family, including a concurrent successor.
+
+For this demo, send a form-encoded POST to the realm's `/logout` with
+the current bearer. An empty form returns 204. For a 303 redirect, include
+both the registered `client_id` and `post_logout_redirect_uri` matching
+`http://127.0.0.1:9000/callback` exactly. Invalid targets leave the
+session intact. Only one concurrent logout can succeed. No credentials
+appear in the redirect. This local extension does not implement full
+OIDC RP-Initiated Logout or browser single sign-out.
