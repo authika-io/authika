@@ -776,6 +776,7 @@ name = "iam-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
  "uuid",

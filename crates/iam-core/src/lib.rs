@@ -6,9 +6,12 @@ pub mod roles;
 
 pub const PRODUCT_NAME: &str = "Authika";
 
+pub mod accounts;
+pub mod activation;
 pub mod analytics;
 pub mod attributes;
 pub mod cache;
+pub mod client_secrets;
 pub mod flow;
 pub mod organization;
 pub mod password_policy;
