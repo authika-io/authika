@@ -1,6 +1,5 @@
 //! Optional machine clients for the synthetic loopback issuer.
 use super::*;
-use axum::response::IntoResponse;
 use base64::engine::general_purpose::STANDARD;
 use iam_core::{
     client_secrets::{Credentials, Scope},
@@ -214,11 +213,7 @@ pub(super) async fn inspect(
     store.prune(now);
     let identity = if store.service_tokens.contains_key(&q.token) {
         Some((accounts.service.id.as_str(), READ))
-    } else if store
-        .sessions
-        .iter()
-        .any(|s| s.access_exp > now && s.access == q.token)
-    {
+    } else if store.sessions.iter().any(|s| s.accepts(&r, &q.token, now)) {
         Some((r.client.as_str(), "openid"))
     } else {
         None

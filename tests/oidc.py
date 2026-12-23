@@ -188,10 +188,67 @@ def test_rotation_race(realm):
     request(path + "/logout", {}, other["access_token"], 204)
 
 
+def test_session_binding(realm):
+    path = "/" + realm
+    other = "west" if realm == "east" else "east"
+    tokens = request(path + "/token", grant(realm)[0])
+    access = tokens["access_token"]
+    logout = path + "/logout"
+    form = dict(client_id=realm + "-web", post_logout_redirect_uri=CALLBACK)
+    for invalid in [dict(client_id=other + "-web"), dict(post_logout_redirect_uri=CALLBACK + "/"),
+                    dict(post_logout_redirect_uri=CALLBACK + "?next=untrusted"),
+                    dict(post_logout_redirect_uri="https://untrusted.invalid/")]:
+        response, body = exchange(logout, form | invalid, access)
+        assert response.status == 400 and not body and not response.getheader("Location")
+    request(logout + "?client_id=bad", {}, access, 400)
+    request("/" + other + "/logout", form | dict(client_id=other + "-web"), access, 401)
+    for credential in (None, tokens["refresh_token"], tokens["id_token"], "invalid"):
+        request(path + "/userinfo", bearer=credential, status=401)
+        request(logout, form, credential, 401)
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: request(path + "/userinfo", bearer=access), range(4)))
+        assert results == [{"sub": realm + "-alice"}] * 4
+        attempts = list(pool.map(lambda _: exchange(logout, form, access), range(4)))
+    assert sorted(r.status for r, _ in attempts) == [303, 401, 401, 401]
+    for response, body in attempts:
+        assert not body and response.getheader("Cache-Control") == "no-store"
+        assert response.getheader("Location") == (CALLBACK if response.status == 303 else None)
+    request(path + "/userinfo", bearer=access, status=401)
+    request(path + "/token", refresh(tokens) | dict(client_id=form["client_id"]), status=400)
+
+
+def test_refresh_against_revocation(realm):
+    path = "/" + realm
+    client = realm + "-web"
+    tokens = request(path + "/token", grant(realm)[0])
+    ready = Barrier(2, timeout=5)
+
+    def revoke():
+        ready.wait()
+        request(path + "/revoke", dict(client_id=client, token=tokens["refresh_token"]))
+
+    with ThreadPoolExecutor(2) as pool:
+        task = pool.submit(revoke)
+        ready.wait()
+        response, body = exchange(path + "/token", refresh(tokens) | dict(client_id=client), None)
+        task.result()
+    assert response.status in (200, 400)
+    request(path + "/userinfo", bearer=tokens["access_token"], status=401)
+    if response.status == 200:
+        successor = json.loads(body)
+        request(path + "/userinfo", bearer=successor["access_token"], status=401)
+        request(path + "/token", refresh(successor) | dict(client_id=client),
+                status=400, error="invalid_grant")
+    else:
+        assert json.loads(body) == {"error": "invalid_grant"}
+
+
 def test_flow():
     for realm in ("east", "west"):
         test_pkce(realm)
         test_rotation_race(realm)
+        test_session_binding(realm)
+        test_refresh_against_revocation(realm)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(test_callbacks, ("east", "west")))
     metadata = request("/east/.well-known/openid-configuration")

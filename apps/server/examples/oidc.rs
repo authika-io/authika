@@ -6,7 +6,7 @@ use axum::{
         Query, State,
     },
     http::{HeaderMap, StatusCode},
-    response::{Redirect, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
     Form, Json, Router,
 };
@@ -71,6 +71,8 @@ struct Code {
     until: Instant,
 }
 struct Session {
+    subject: String,
+    scope: String,
     issued_from: String,
     access: String,
     refresh: String,
@@ -78,6 +80,14 @@ struct Session {
     until: Instant,
     idle: Instant,
     access_exp: Instant,
+}
+impl Session {
+    fn accepts(&self, realm: &Realm, bearer: &str, now: Instant) -> bool {
+        self.access_exp > now
+            && self.access == bearer
+            && self.scope == "openid"
+            && self.subject == realm.user
+    }
 }
 impl Store {
     // Each demo realm has one user and one public client. Browser grants
@@ -320,6 +330,8 @@ async fn token(
                 .map_err(|_| error("server_error"))?,
             );
             store.sessions.push(Session {
+                subject: r.user.clone(),
+                scope: "openid".into(),
                 issued_from: id,
                 access: tokens.access_token.clone(),
                 refresh: tokens.refresh_token.clone(),
@@ -394,7 +406,7 @@ async fn revoke(
     Ok(StatusCode::OK)
 }
 
-fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<(), StatusCode> {
+fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<String, StatusCode> {
     if h.get_all("authorization").iter().count() != 1 {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -412,23 +424,49 @@ fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<(), StatusCode> {
     let i = store
         .sessions
         .iter()
-        .position(|s| s.access == value && s.access_exp > now)
+        .position(|s| s.accepts(r, value, now))
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    let subject = store.sessions[i].subject.clone();
     if logout {
         store.sessions.swap_remove(i);
     }
-    Ok(())
+    Ok(subject)
 }
 async fn userinfo(
     State(r): State<Tenant>,
     h: HeaderMap,
 ) -> Result<Json<HashMap<&'static str, String>>, StatusCode> {
-    access(&r, h, false)?;
-    Ok(Json(HashMap::from([("sub", r.user.clone())])))
+    let subject = access(&r, h, false)?;
+    Ok(Json(HashMap::from([("sub", subject)])))
 }
-async fn logout(State(r): State<Tenant>, h: HeaderMap) -> Result<StatusCode, StatusCode> {
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Logout {
+    post_logout_redirect_uri: Option<String>,
+    client_id: Option<String>,
+}
+
+// Demo-only bearer logout. Validate the entire target before consuming the session.
+async fn logout(
+    State(r): State<Tenant>,
+    h: HeaderMap,
+    uri: axum::http::Uri,
+    form: Result<Form<Logout>, FormRejection>,
+) -> Result<Response, StatusCode> {
+    let Form(q) = form.map_err(|_| StatusCode::BAD_REQUEST)?;
+    if uri.query().is_some() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let response = match (q.client_id, q.post_logout_redirect_uri) {
+        (None, None) => StatusCode::NO_CONTENT.into_response(),
+        (Some(client), Some(target)) if client == r.client && target == CALLBACK => {
+            Redirect::to(CALLBACK).into_response()
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
     access(&r, h, true)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(response)
 }
 fn fixture(name: &str) -> Tenant {
     let output = Command::new("openssl")
@@ -685,6 +723,39 @@ mod tests {
         assert!(!text.contains("untrusted") && !text.contains(&west.issuer));
     }
 
+    #[tokio::test]
+    async fn userinfo_and_logout_reject_invalid_session_bindings() {
+        let realm = fixture("east");
+        let code = start(&realm).await.unwrap();
+        let Json(tokens) = token(State(realm.clone()), exchange(&realm, code))
+            .await
+            .unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(
+            "authorization",
+            format!("Bearer {}", tokens.access_token).parse().unwrap(),
+        );
+        for (subject, scope) in [("west-alice", "openid"), ("east-alice", "demo.read")] {
+            {
+                let mut store = realm.store.lock().unwrap();
+                store.sessions[0].subject = subject.into();
+                store.sessions[0].scope = scope.into();
+            }
+            for logout in [false, true] {
+                assert_eq!(
+                    access(&realm, h.clone(), logout),
+                    Err(StatusCode::UNAUTHORIZED)
+                );
+            }
+        }
+        let mut store = realm.store.lock().unwrap();
+        let session = &mut store.sessions[0];
+        session.scope = "openid".into();
+        session.access_exp = Instant::now();
+        drop(store);
+        assert_eq!(access(&realm, h, false), Err(StatusCode::UNAUTHORIZED));
+    }
+
     #[test]
     fn exact_deadlines_invalidate_codes_and_sessions() {
         let now = Instant::now();
@@ -702,6 +773,8 @@ mod tests {
         }
         for (until, idle) in [(now, later), (later, now), (later, later)] {
             store.sessions.push(Session {
+                subject: "east-alice".into(),
+                scope: "openid".into(),
                 issued_from: random(),
                 access: random(),
                 refresh: random(),
