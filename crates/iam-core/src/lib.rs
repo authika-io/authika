@@ -9,6 +9,7 @@ pub const PRODUCT_NAME: &str = "Authika";
 pub mod accounts;
 pub mod activation;
 pub mod analytics;
+pub mod approvals;
 pub mod attributes;
 pub mod cache;
 pub mod client_secrets;
