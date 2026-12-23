@@ -18,6 +18,19 @@ Run the [stack smoke test](docs/development.md#verify-all-three-services)
 after startup to verify the running services. Run `python3 -B tests/doctor.py`
 to exercise the check itself without requiring Docker or Rust.
 
+## Link issues to a pull request
+
+For a PR targeting the default branch (`main`), replace each `#NUMBER`
+placeholder in the PR description. Write one `Closes #NUMBER` line per
+issue whose acceptance criteria are verified. GitHub closes those issues
+when the PR merges. Use `Refs #NUMBER` for incomplete work, dependencies
+and parent epics. Remove unused placeholders. Branch names and PR comments
+do not configure automatic closure.
+
+Include validation evidence for each completed issue. Before merging a
+batch, check the Development links for unintended closures and verify that
+the base is `main`. Check the final issue states after merge.
+
 ## Before opening a pull request
 
 Run the following from the repository root:

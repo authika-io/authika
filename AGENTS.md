@@ -11,3 +11,11 @@ tests here. Do not add new SDK implementations or package releases here.
 
 Review SDK changes before updating full commit IDs in tests/sdk.lock.
 Verify both realms and keep consumer links current when changing pins.
+
+## Pull request issue states
+
+In the PR body, use a separate `Closes #NUMBER` line for each issue whose
+acceptance criteria are verified. Use `Refs #NUMBER` for partial work and
+epics that remain open. Check the closing list before merging to main and
+verify the linked issue states afterwards. Never infer completion from a
+branch name.
