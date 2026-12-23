@@ -1,10 +1,11 @@
 //! Internal user directory. The caller must verify directory read permission.
 use super::{RealmRepository, RealmScope, RepositoryError};
+use crate::organization::RealmUser;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum UserFilter<'a> {
-    Id(Uuid),
+    Id(RealmUser),
     LoginPrefix(&'a str),
 }
 
@@ -44,7 +45,7 @@ fn validate(
         return Err(SearchError::InvalidLimit);
     }
     match filter {
-        UserFilter::Id(id) if id.is_nil() => return Err(SearchError::InvalidFilter),
+        UserFilter::Id(id) if scope.user_id(id).is_err() => return Err(SearchError::InvalidFilter),
         UserFilter::LoginPrefix(prefix)
             if prefix.len() > 63
                 || !prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -79,11 +80,9 @@ impl RealmRepository {
     pub async fn disable_user(
         &self,
         scope: RealmScope,
-        user: Uuid,
+        user: RealmUser,
     ) -> Result<bool, RepositoryError> {
-        if user.is_nil() {
-            return Err(RepositoryError::InvalidId);
-        }
+        let user = scope.user_id(user)?;
         let mut tx = self
             .pool
             .begin()
@@ -120,11 +119,9 @@ impl RealmRepository {
     pub async fn deletion_block(
         &self,
         scope: RealmScope,
-        user: Uuid,
+        user: RealmUser,
     ) -> Result<Option<DeletionBlock>, RepositoryError> {
-        if user.is_nil() {
-            return Err(RepositoryError::InvalidId);
-        }
+        let user = scope.user_id(user)?;
         let active: Option<bool> = sqlx::query_scalar(
             "SELECT u.state='active' FROM users u JOIN realms r ON r.id=u.realm_id
              WHERE u.realm_id=$1 AND u.id=$2 AND r.state='active'",
@@ -153,7 +150,7 @@ impl RealmRepository {
     ) -> Result<UserPage, SearchError> {
         validate(scope, filter, limit, cursor)?;
         let (id, prefix) = match filter {
-            UserFilter::Id(id) => (Some(id), ""),
+            UserFilter::Id(id) => (Some(id.user), ""),
             UserFilter::LoginPrefix(prefix) => (None, prefix),
         };
         let mut rows: Vec<(Uuid, String)> = sqlx::query_as(
@@ -198,7 +195,7 @@ mod tests {
     #[test]
     fn invalid_inputs_fail_before_lookup() {
         let realm = Uuid::new_v4();
-        let scope = RealmScope::from_verified_realm(realm).unwrap();
+        let scope = RealmScope::fixture(realm).unwrap();
         for bad in ["", "A", "_", "a%", "a b", &"x".repeat(64)] {
             assert_eq!(
                 validate(scope, LoginPrefix(bad), 1, None),
@@ -206,7 +203,7 @@ mod tests {
             );
         }
         assert_eq!(
-            validate(scope, Id(Uuid::nil()), 1, None),
+            validate(scope, Id(scope.subject(Uuid::nil())), 1, None),
             Err(SearchError::InvalidFilter)
         );
         for limit in [0, 101] {
@@ -220,13 +217,13 @@ mod tests {
             prefix: "a".into(),
             after: Uuid::new_v4(),
         };
-        for filter in [Id(cursor.after), LoginPrefix("b")] {
+        for filter in [Id(scope.subject(cursor.after)), LoginPrefix("b")] {
             assert_eq!(
                 validate(scope, filter, 1, Some(&cursor)),
                 Err(SearchError::InvalidCursor)
             );
         }
-        let foreign = RealmScope::from_verified_realm(Uuid::new_v4()).unwrap();
+        let foreign = RealmScope::fixture(Uuid::new_v4()).unwrap();
         assert_eq!(
             validate(foreign, LoginPrefix("a"), 1, Some(&cursor)),
             Err(SearchError::InvalidCursor)
@@ -250,23 +247,25 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let scope = RealmScope::from_verified_realm(east).unwrap();
-        let other = RealmScope::from_verified_realm(west).unwrap();
+        let scope = RealmScope::fixture(east).unwrap();
+        let other = RealmScope::fixture(west).unwrap();
         for (index, login) in [(5, "a_three"), (2, "alice"), (1, "a_one"), (4, "a_two")] {
-            repo.create_user(scope, Uuid::from_u128(index), login)
+            repo.create_user(scope, scope.subject(Uuid::from_u128(index)), login)
                 .await
                 .unwrap();
         }
         let foreign_id = Uuid::from_u128(3);
-        repo.create_user(other, foreign_id, "a_one").await.unwrap();
+        repo.create_user(other, other.subject(foreign_id), "a_one")
+            .await
+            .unwrap();
         assert!(repo
-            .search_users(scope, Id(foreign_id), 1, None)
+            .search_users(scope, Id(scope.subject(foreign_id)), 1, None)
             .await
             .unwrap()
             .users
             .is_empty());
         assert_eq!(
-            repo.search_users(other, Id(foreign_id), 1, None)
+            repo.search_users(other, Id(other.subject(foreign_id)), 1, None)
                 .await
                 .unwrap()
                 .users[0]
@@ -337,19 +336,27 @@ mod tests {
             repo.create(id, &RealmSlug::parse(&id.to_string()).unwrap())
                 .await
                 .unwrap();
-            let scope = RealmScope::from_verified_realm(id).unwrap();
-            repo.create_user(scope, user, "alice").await.unwrap();
-            repo.register_public_client(scope, "web", uri)
+            let scope = RealmScope::fixture(id).unwrap();
+            repo.create_user(scope, scope.subject(user), "alice")
                 .await
                 .unwrap();
-            assert!(repo.eligible(scope, user, "web", uri).await.unwrap());
+            repo.register_client(scope, scope.public("web"), uri)
+                .await
+                .unwrap();
+            assert!(repo
+                .eligible(scope, scope.subject(user), scope.public("web"), uri)
+                .await
+                .unwrap());
         }
-        let scope = RealmScope::from_verified_realm(east).unwrap();
-        let other = RealmScope::from_verified_realm(west).unwrap();
+        let scope = RealmScope::fixture(east).unwrap();
+        let other = RealmScope::fixture(west).unwrap();
         let missing = Uuid::new_v4();
-        assert!(!repo.disable_user(scope, missing).await.unwrap());
+        assert!(!repo
+            .disable_user(scope, scope.subject(missing))
+            .await
+            .unwrap());
         assert_eq!(
-            repo.disable_user(scope, Uuid::nil()).await,
+            repo.disable_user(scope, scope.subject(Uuid::nil())).await,
             Err(RepositoryError::InvalidId)
         );
         let sid = Uuid::new_v4();
@@ -367,10 +374,13 @@ mod tests {
         }
         // Force revocation to fail. Neither the user nor any session may change.
         assert_eq!(
-            repo.disable_user(scope, user).await,
+            repo.disable_user(scope, scope.subject(user)).await,
             Err(RepositoryError::Internal)
         );
-        assert!(second.eligible(scope, user, "web", uri).await.unwrap());
+        assert!(second
+            .eligible(scope, scope.subject(user), scope.public("web"), uri)
+            .await
+            .unwrap());
         let count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM active_sessions WHERE realm_id=$1 AND user_id=$2",
         )
@@ -387,18 +397,24 @@ mod tests {
             .await
             .unwrap();
         let pair = tokio::join!(
-            repo.disable_user(scope, user),
-            second.disable_user(scope, user)
+            repo.disable_user(scope, scope.subject(user)),
+            second.disable_user(scope, scope.subject(user))
         );
         assert!(matches!(
             pair,
             (Ok(true), Ok(false)) | (Ok(false), Ok(true))
         ));
-        assert!(!repo.disable_user(scope, user).await.unwrap());
-        assert!(!repo.eligible(scope, user, "web", uri).await.unwrap());
-        assert!(repo.eligible(other, user, "web", uri).await.unwrap());
+        assert!(!repo.disable_user(scope, scope.subject(user)).await.unwrap());
+        assert!(!repo
+            .eligible(scope, scope.subject(user), scope.public("web"), uri)
+            .await
+            .unwrap());
         assert!(repo
-            .search_users(scope, Id(user), 1, None)
+            .eligible(other, other.subject(user), other.public("web"), uri)
+            .await
+            .unwrap());
+        assert!(repo
+            .search_users(scope, Id(scope.subject(user)), 1, None)
             .await
             .unwrap()
             .users
@@ -406,21 +422,31 @@ mod tests {
 
         for _ in 0..2 {
             assert_eq!(
-                repo.deletion_block(scope, user).await.unwrap(),
+                repo.deletion_block(scope, scope.subject(user))
+                    .await
+                    .unwrap(),
                 Some(DeletionBlock::RetentionHold)
             );
             assert_eq!(
-                repo.deletion_block(other, user).await.unwrap(),
+                repo.deletion_block(other, other.subject(user))
+                    .await
+                    .unwrap(),
                 Some(DeletionBlock::RequiresDisablement)
             );
         }
-        assert_eq!(repo.deletion_block(scope, missing).await.unwrap(), None);
         assert_eq!(
-            repo.deletion_block(scope, Uuid::nil()).await,
+            repo.deletion_block(scope, scope.subject(missing))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            repo.deletion_block(scope, scope.subject(Uuid::nil())).await,
             Err(RepositoryError::InvalidId)
         );
         assert_eq!(
-            repo.create_user(scope, Uuid::new_v4(), "alice").await,
+            repo.create_user(scope, scope.subject(Uuid::new_v4()), "alice")
+                .await,
             Err(RepositoryError::Conflict)
         );
         // A fixture reactivation must not restore old access. The same identifiers
@@ -453,17 +479,25 @@ mod tests {
             assert_eq!(accepted, realm == west);
         }
         repo.disable(other, west, 0).await.unwrap().unwrap();
-        assert!(!repo.disable_user(other, user).await.unwrap());
-        assert_eq!(repo.deletion_block(other, user).await.unwrap(), None);
+        assert!(!repo.disable_user(other, other.subject(user)).await.unwrap());
+        assert_eq!(
+            repo.deletion_block(other, other.subject(user))
+                .await
+                .unwrap(),
+            None
+        );
         repo.reactivate(other, west, 1).await.unwrap().unwrap();
-        assert!(repo.eligible(other, user, "web", uri).await.unwrap());
+        assert!(repo
+            .eligible(other, other.subject(user), other.public("web"), uri)
+            .await
+            .unwrap());
         repo.pool.close().await;
         assert_eq!(
-            repo.disable_user(scope, user).await,
+            repo.disable_user(scope, scope.subject(user)).await,
             Err(RepositoryError::Internal)
         );
         assert_eq!(
-            repo.deletion_block(scope, user).await,
+            repo.deletion_block(scope, scope.subject(user)).await,
             Err(RepositoryError::Internal)
         );
     }

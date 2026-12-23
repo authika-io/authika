@@ -17,6 +17,10 @@ pub struct Scope {
 }
 
 impl Scope {
+    pub(crate) fn target(self, realm: Uuid) -> Result<Uuid, Denied> {
+        (self.realm == realm).then_some(self.client).ok_or(Denied)
+    }
+
     /// Resolve from a trusted active confidential registration, never from request fields.
     pub fn confidential(realm: Uuid, client: Uuid, kind: &str) -> Result<Self, Denied> {
         if realm.is_nil() || client.is_nil() || kind != "confidential" {
@@ -57,6 +61,13 @@ pub struct Denied;
 pub struct Issued([u8; 32]);
 
 impl Issued {
+    pub(crate) fn generate() -> Result<(Self, Output), Denied> {
+        let mut issued = Issued([0; 32]);
+        OsRng.try_fill_bytes(&mut issued.0).map_err(|_| Denied)?;
+        let verifier = digest(&issued.0)?;
+        Ok((issued, verifier))
+    }
+
     pub fn into_bytes(self) -> [u8; 32] {
         self.0
     }
@@ -127,9 +138,7 @@ impl Credentials {
                     return Err(Denied);
                 }
                 let until = now.checked_add(overlap).ok_or(Denied)?;
-                let mut issued = Issued([0; 32]);
-                OsRng.try_fill_bytes(&mut issued.0).map_err(|_| Denied)?;
-                let verifier = digest(&issued.0)?;
+                let (issued, verifier) = Issued::generate()?;
                 (Some(issued), Some(verifier), until)
             }
             Action::RevokeAll => (None, None, now),
@@ -162,19 +171,24 @@ impl Credentials {
             return Err(Denied);
         }
         self.observe(now)?;
-        let candidate = digest(supplied)?;
-        // Output compares equal-size digests in constant time. Evaluate both live slots.
-        let current = self.current.as_ref().is_some_and(|hash| hash == &candidate);
-        let previous = self
-            .previous
-            .as_ref()
-            .is_some_and(|(hash, _)| hash == &candidate);
-        if current | previous {
-            Ok(())
-        } else {
-            Err(Denied)
-        }
+        verify_digests(
+            self.current.as_ref(),
+            self.previous.as_ref().map(|(hash, _)| hash),
+            supplied,
+        )
     }
+}
+
+pub(crate) fn verify_digests(
+    current: Option<&Output>,
+    previous: Option<&Output>,
+    supplied: &[u8],
+) -> Result<(), Denied> {
+    let candidate = digest(supplied)?;
+    // Compare both live slots using RustCrypto's equal-length digest comparison.
+    let first = current.is_some_and(|hash| hash == &candidate);
+    let second = previous.is_some_and(|hash| hash == &candidate);
+    (first | second).then_some(()).ok_or(Denied)
 }
 
 #[cfg(test)]

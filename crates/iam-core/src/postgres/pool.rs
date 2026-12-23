@@ -72,20 +72,30 @@ mod tests {
             .await
             .unwrap();
         let repo = RealmRepository { pool: pool.clone() };
-        let scope = RealmScope::from_verified_realm(Uuid::new_v4()).unwrap();
+        let scope = RealmScope::fixture(Uuid::new_v4()).unwrap();
         let user = Uuid::new_v4();
         let held = pool.acquire().await.unwrap();
         let (first, second) = tokio::join!(
             pool.acquire(),
-            repo.eligible(scope, user, "test", "https://example.test/")
+            repo.eligible(
+                scope,
+                scope.subject(user),
+                scope.public("test"),
+                "https://example.test/"
+            )
         );
         assert!(matches!(first, Err(sqlx::Error::PoolTimedOut)));
         assert_eq!(second, Err(RepositoryError::Internal));
         assert_eq!(pool.size(), 1);
         drop(held);
         assert_eq!(
-            repo.eligible(scope, user, "test", "https://example.test/")
-                .await,
+            repo.eligible(
+                scope,
+                scope.subject(user),
+                scope.public("test"),
+                "https://example.test/"
+            )
+            .await,
             Ok(false)
         );
         pool.close().await;
