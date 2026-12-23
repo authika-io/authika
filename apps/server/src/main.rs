@@ -3,9 +3,11 @@
 mod config;
 mod correlation;
 mod error;
+mod metrics;
 
 use axum::{response::IntoResponse, routing::get, Router};
 use iam_core::readiness::Readiness;
+use std::future::IntoFuture;
 
 fn app(probe: Readiness) -> Router {
     Router::new()
@@ -31,7 +33,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = config::Config::load()?;
     let probe = Readiness::new(settings.database_url.as_deref())?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
-    axum::serve(listener, app(probe)).await?;
+    let address = metrics::address(std::env::var_os("AUTHIKA_METRICS_BIND"))?;
+    if let Some(address) = address {
+        let internal = tokio::net::TcpListener::bind(address).await?;
+        let metrics = metrics::Metrics::default();
+        let service = app(probe).layer(axum::middleware::from_fn_with_state(
+            metrics.clone(),
+            metrics::observe,
+        ));
+        tokio::select! {
+            result = axum::serve(listener, service).into_future() => result?,
+            result = axum::serve(internal, metrics.listener()).into_future() => result?,
+        }
+    } else {
+        axum::serve(listener, app(probe)).await?;
+    }
     Ok(())
 }
 
