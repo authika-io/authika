@@ -39,3 +39,22 @@ This single development run includes client overhead and scheduler noise.
 For comparisons, record the revision, build profile and environment, repeat
 several times on the same host and retain every JSON report. These numbers
 establish no CI threshold, authentication throughput or production capacity.
+
+## Paired performance check (#256)
+
+The performance workflow compares the PR merge commit with the exact base
+commit on a single Linux runner. It builds both release binaries separately
+and prints both SHAs and raw pairs in the job summary. To reproduce, run
+`python3 -B -m tools.regression BASE_BINARY CANDIDATE_BINARY` from the root
+using two trusted local builds. Each process receives only a loopback bind
+address. No database or credentials are provided.
+
+Discard one run per binary, then alternate order over seven pairs. Each
+number measures 200 fresh liveness requests at concurrency four, excluding
+startup. Compare the median of candidate/base ratios to one plus the larger
+of 20% and three median absolute deviations (MAD) of those ratios.
+A MAD above 0.15 is inconclusive and fails for investigation. Missing
+samples or failed requests cannot pass. These initial thresholds need
+calibration against runner history. Review raw samples before changing them.
+The check measures health handler throughput only. Run
+`python3 -B tests/regression.py` for controlled failures and outliers.
