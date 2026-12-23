@@ -71,3 +71,4 @@ test "$(sql previous -c "$versions")" = "$(sql fresh -c "$versions")"
 sql previous < tests/postgres/identities.sql
 echo 'Fresh install, repeat, drift rejection, rollback, interruption and upgrade passed'
 source tests/postgres/session-race.sh
+source tests/postgres/notification-race.sh
