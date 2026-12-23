@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "snapshot": 7,
+  "realm": "east",
+  "realmId": "realm-east",
+  "settings": {
+    "enabled": true,
+    "ssoSessionIdleTimeout": 600,
+    "ssoSessionMaxLifespan": 900
+  },
+  "users": [
+    {
+      "id": "u1",
+      "username": "Aster",
+      "enabled": true
+    }
+  ],
+  "attributes": [
+    {
+      "id": "u1",
+      "attributes": {
+        "department": [
+          "Support"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": "g1",
+      "name": "Team",
+      "parent": null,
+      "members": [
+        {
+          "realm": "east",
+          "id": "u1"
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "id": "c1",
+      "clientId": "portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "redirectUris": [
+        "https://portal.example.test/login"
+      ],
+      "roles": [
+        {
+          "id": "reader",
+          "name": "read"
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "id": "reader",
+      "name": "read",
+      "clientRole": true,
+      "containerId": "c1",
+      "composite": false
+    },
+    {
+      "id": "member",
+      "name": "member",
+      "clientRole": false,
+      "containerId": "realm-east",
+      "composite": false
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "login",
+      "providerId": "oidc",
+      "enabled": true,
+      "config": {
+        "issuer": "https://login.example.test/east",
+        "clientId": "portal"
+      }
+    }
+  ]
+}

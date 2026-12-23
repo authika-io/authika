@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "snapshot": 7,
+  "realm": "east",
+  "realmId": "realm-east",
+  "targetRealm": "00000000-0000-0000-0000-000000000001",
+  "passwordMinimum": 18,
+  "existing": [],
+  "users": [
+    {
+      "realm": "east",
+      "source": "u1",
+      "target": "00000000-0000-0000-0000-000000000002"
+    }
+  ],
+  "observed": [],
+  "groups": [
+    {
+      "realm": "east",
+      "source": "g1",
+      "target": "00000000-0000-0000-0000-000000000003"
+    }
+  ],
+  "clients": [
+    {
+      "source": "c1",
+      "target": "00000000-0000-0000-0000-000000000004"
+    }
+  ],
+  "registrations": [
+    {
+      "source": "c1",
+      "clientId": "portal",
+      "redirectUri": "https://portal.example.test/login"
+    }
+  ],
+  "allowed": [
+    {
+      "client": "c1",
+      "id": "reader",
+      "name": "read",
+      "target": "00000000-0000-0000-0000-000000000005"
+    },
+    {
+      "client": null,
+      "id": "member",
+      "name": "member",
+      "target": "00000000-0000-0000-0000-000000000006"
+    }
+  ],
+  "bindings": [
+    {
+      "sourceAlias": "login",
+      "targetAlias": "new",
+      "issuer": "https://login.example.test/east",
+      "clientId": "portal"
+    }
+  ]
+}
