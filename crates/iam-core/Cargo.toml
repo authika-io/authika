@@ -12,3 +12,6 @@ uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 tokio.workspace = true
+totp-rs = { version = "=6.0.0", default-features = false, features = ["std", "gen_secret", "zeroize"] }
+webauthn-rs = { version = "=0.6.3", default-features = false }
+webauthn-authenticator-rs = { version = "=0.6.3", default-features = false, features = ["softpasskey"] }
