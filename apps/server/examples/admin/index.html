@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authika demo administration</title>
+<main>
+<h1>Authika demo administration</h1>
+<p role="status"><!-- result --></p>
+<p>Use only synthetic data. IDs and labels use 1–63 lowercase letters, digits or internal hyphens.</p>
+<form method="post" action="/" autocomplete="off">
+<fieldset>
+<legend>Choose a record</legend>
+<p><label>Demo credential <input type="password" name="credential" autocomplete="off" required></label></p>
+<p><label>Realm <input name="realm" required maxlength="63"></label></p>
+<p><label>Record type <select name="kind"><option>realm</option><option>user</option><option>client</option></select></label></p>
+<p><label>Record ID (repeat the realm for a realm record) <input name="id" required maxlength="63"></label></p>
+</fieldset>
+<fieldset>
+<legend>Choose an operation</legend>
+<p><label>Operation <select name="operation"><option>read</option><option>create</option><option>update</option><option>disable</option><option>enable</option><option>delete</option></select></label></p>
+<p><label>Label (create or update) <input name="label" maxlength="63"></label></p>
+<p><label>Version from last read (required for changes and deletion) <input name="version" size="38"></label></p>
+<p>Remove all users and clients before disabling and deleting a realm. Deleted IDs cannot be reused.</p>
+</fieldset>
+<button type="submit">Run operation</button>
+</form>
+</main>
+</html>

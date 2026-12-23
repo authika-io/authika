@@ -38,6 +38,8 @@ pub struct Directory {
     realm: Uuid,
     limiter: Limiter,
     accounts: HashMap<String, Record>,
+    // Retain identifier reservations only. There is deliberately no purge API.
+    holds: HashMap<String, (Account, Closure)>,
 }
 
 impl Directory {
@@ -49,6 +51,7 @@ impl Directory {
             realm,
             limiter,
             accounts: HashMap::new(),
+            holds: HashMap::new(),
         })
     }
 
@@ -80,7 +83,8 @@ impl Directory {
                 .bytes()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
             || self.accounts.contains_key(login)
-            || self.accounts.len() >= 10000
+            || self.holds.contains_key(login)
+            || self.accounts.len() + self.holds.len() >= 10000
         {
             return Err(Denied);
         }
@@ -151,6 +155,84 @@ impl Directory {
         })
     }
 
+    fn reauthenticate(
+        &mut self,
+        request: Request,
+        login: &str,
+        session: &SessionRevision,
+        password: &str,
+    ) -> Result<&mut Record, Denied> {
+        self.admit(request)?;
+        if !self.current(login, request.state, session) {
+            return Err(Denied);
+        }
+        let record = self.accounts.get_mut(login).ok_or(Denied)?;
+        record
+            .credential
+            .verify(record.binding.account, request.state, password)?;
+        Ok(record)
+    }
+
+    /// Require both the existing session and the current password. Resolve the
+    /// effective policy across all client assignments on the trusted side.
+    pub fn change_password(
+        &mut self,
+        request: Request,
+        login: &str,
+        session: &SessionRevision,
+        current: &str,
+        replacement: Replacement<'_>,
+        screen: impl FnOnce(&str) -> Screening,
+    ) -> Result<(), Denied> {
+        let record = self.reauthenticate(request, login, session, current)?;
+        record.replace(request.state, replacement, screen)
+    }
+
+    /// The caller commits the new delivery address and challenge together.
+    /// No session or pending reset from the old address remains usable.
+    pub fn change_address(
+        &mut self,
+        request: Request,
+        login: &str,
+        session: &SessionRevision,
+        password: &str,
+    ) -> Result<(Binding, Delivery), Denied> {
+        let record = self.reauthenticate(request, login, session, password)?;
+        let binding = Binding {
+            address_revision: record
+                .binding
+                .address_revision
+                .checked_add(1)
+                .ok_or(Denied)?,
+            ..record.binding
+        };
+        let mut activation = Activation::pending(binding, request.state)?;
+        let delivery = activation.issue(binding, request.state, Instant::now())?;
+        record.binding = binding;
+        record.activation = activation;
+        record.recovery = None;
+        Ok((binding, delivery))
+    }
+
+    /// Logical closure only. Retain the login and scoped ID until a reviewed
+    /// retention policy permits erasure. No password or proof remains usable.
+    pub fn close(
+        &mut self,
+        request: Request,
+        login: &str,
+        session: &SessionRevision,
+        password: &str,
+        reason: Closure,
+    ) -> Result<(), Denied> {
+        let account = self
+            .reauthenticate(request, login, session, password)?
+            .binding
+            .account;
+        let (login, _) = self.accounts.remove_entry(login).ok_or(Denied)?;
+        self.holds.insert(login, (account, reason));
+        Ok(())
+    }
+
     /// Call asynchronously after returning a uniform response to every requester.
     /// Never accept delivery destinations from an unauthenticated request.
     pub fn request_reset(
@@ -197,14 +279,32 @@ impl Directory {
             .check(proof, Instant::now())?;
         // A valid challenge buys one attempt, even if screening subsequently fails.
         record.recovery = None;
-        record.revision = record.credential.replace(
-            current.account,
-            request.state,
-            record.revision,
+        record.replace(request.state, replacement, screen)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Closure {
+    Disable,
+    RequestDeletion,
+}
+
+impl Record {
+    fn replace(
+        &mut self,
+        state: RealmState,
+        replacement: Replacement<'_>,
+        screen: impl FnOnce(&str) -> Screening,
+    ) -> Result<(), Denied> {
+        self.revision = self.credential.replace(
+            self.binding.account,
+            state,
+            self.revision,
             replacement.policy,
             replacement.password,
             screen,
         )?;
+        self.recovery = None;
         Ok(())
     }
 }
@@ -244,6 +344,141 @@ mod tests {
     }
     fn clear(_: &str) -> Screening {
         Screening::Clear
+    }
+
+    fn enrolled() -> (Directory, Request, PasswordPolicy, Binding, SessionRevision) {
+        let (mut d, r, p) = setup(50);
+        let (binding, delivery) = d.register(r, true, "alice", &p, OLD, clear).unwrap();
+        d.confirm(r, "alice", binding, &delivery.into_bytes())
+            .unwrap();
+        let session = d.authenticate(r, "alice", OLD).unwrap();
+        (d, r, p, binding, session)
+    }
+
+    fn recovery(d: &mut Directory, r: Request) -> [u8; 32] {
+        let mut code = None;
+        d.request_reset(r, "alice", |_, secret| {
+            code = Some(secret.into_bytes());
+            Ok(())
+        });
+        code.unwrap()
+    }
+
+    #[test]
+    fn changes_and_reset_share_policy_history_and_session_revocation() {
+        let (mut d, r, p, binding, session) = enrolled();
+        let strict = PasswordPolicy::new(r.realm, 20).unwrap();
+        let replacement = || Replacement {
+            policy: &strict,
+            password: NEW,
+        };
+        let stale = recovery(&mut d, r);
+        assert!(d
+            .change_password(r, "alice", &session, NEW, replacement(), |_| unreachable!())
+            .is_err());
+        assert!(d.current("alice", r.state, &session));
+        d.change_password(r, "alice", &session, OLD, replacement(), clear)
+            .unwrap();
+        assert!(!d.current("alice", r.state, &session));
+        assert!(d
+            .change_password(r, "alice", &session, NEW, replacement(), |_| unreachable!())
+            .is_err());
+        assert!(d
+            .reset(
+                r,
+                "alice",
+                binding,
+                &stale,
+                replacement(),
+                |_| unreachable!()
+            )
+            .is_err());
+        let next = d.authenticate(r, "alice", NEW).unwrap();
+        let code = recovery(&mut d, r);
+        let weak = Replacement {
+            policy: &p,
+            password: "synthetic credential gamma",
+        };
+        assert!(d
+            .reset(r, "alice", binding, &code, weak, |_| unreachable!())
+            .is_err());
+        let used = || Replacement {
+            policy: &strict,
+            password: OLD,
+        };
+        assert!(d
+            .reset(r, "alice", binding, &code, used(), |_| unreachable!())
+            .is_err());
+        let code = recovery(&mut d, r);
+        assert!(d.reset(r, "alice", binding, &code, used(), clear).is_err());
+        assert!(d.current("alice", r.state, &next));
+    }
+
+    #[test]
+    fn changing_address_requires_fresh_verification_and_cancels_reset() {
+        let (mut d, r, p, binding, session) = enrolled();
+        let code = recovery(&mut d, r);
+        let (changed, delivery) = d.change_address(r, "alice", &session, OLD).unwrap();
+        assert_eq!(changed.address_revision, 1);
+        assert!(!d.current("alice", r.state, &session));
+        assert!(d.authenticate(r, "alice", OLD).is_err());
+        let proof = delivery.into_bytes();
+        assert!(d.confirm(r, "alice", binding, &proof).is_err());
+        d.confirm(r, "alice", changed, &proof).unwrap();
+        assert!(!d.current("alice", r.state, &session));
+        assert!(d
+            .reset(
+                r,
+                "alice",
+                changed,
+                &code,
+                Replacement {
+                    policy: &p,
+                    password: NEW
+                },
+                |_| unreachable!()
+            )
+            .is_err());
+        assert!(d.authenticate(r, "alice", OLD).is_ok());
+    }
+
+    #[test]
+    fn closure_rejects_retries_and_reserves_identity() {
+        for reason in [Closure::Disable, Closure::RequestDeletion] {
+            let (mut d, r, p, binding, session) = enrolled();
+            let code = recovery(&mut d, r);
+            let other = d.authenticate(r, "alice", OLD).unwrap();
+            let foreign = Request {
+                realm: r.client,
+                ..r
+            };
+            assert!(d.close(foreign, "alice", &session, OLD, reason).is_err());
+            assert!(d.close(r, "alice", &session, NEW, reason).is_err());
+            assert!(d.current("alice", r.state, &session));
+            d.close(r, "alice", &session, OLD, reason).unwrap();
+            assert!(d.close(r, "alice", &session, OLD, reason).is_err());
+            assert!(d.holds["alice"] == (binding.account, reason));
+            assert!(!d.current("alice", r.state, &session));
+            assert!(!d.current("alice", r.state, &other));
+            assert!(d.authenticate(r, "alice", OLD).is_err());
+            d.request_reset(r, "alice", |_, _| unreachable!());
+            assert!(d
+                .reset(
+                    r,
+                    "alice",
+                    binding,
+                    &code,
+                    Replacement {
+                        policy: &p,
+                        password: NEW
+                    },
+                    |_| unreachable!()
+                )
+                .is_err());
+            assert!(d
+                .register(r, true, "alice", &p, OLD, |_| unreachable!())
+                .is_err());
+        }
     }
 
     #[test]

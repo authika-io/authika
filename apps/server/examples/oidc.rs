@@ -26,8 +26,12 @@ use std::{
 };
 use url::Url;
 
+#[path = "oidc/limits.rs"]
+mod limits;
 #[path = "oidc/services.rs"]
 mod services;
+#[path = "oidc/signing.rs"]
+mod signing;
 
 const HOST: &str = "127.0.0.1:8081";
 const CALLBACK: &str = "http://127.0.0.1:9000/callback";
@@ -43,12 +47,12 @@ fn random() -> String {
     B64.encode(rand::random::<[u8; 32]>())
 }
 struct Realm {
+    limits: limits::Budgets,
     issuer: String,
     client: String,
     user: String,
     accounts: Option<services::Accounts>,
-    key: EncodingKey,
-    kid: String,
+    signing: Mutex<signing::Keys>,
     store: Mutex<Store>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,6 +70,9 @@ struct Store {
     service_tokens: HashMap<String, Instant>,
 }
 struct Code {
+    subject: String,
+    client: String,
+    redirect: String,
     challenge: String,
     nonce: String,
     until: Instant,
@@ -176,9 +183,7 @@ async fn discover(State(r): State<Tenant>) -> Json<Metadata> {
     Json(metadata)
 }
 async fn keys(State(r): State<Tenant>) -> Json<JwkSet> {
-    let mut jwk = Jwk::from_encoding_key(&r.key, Algorithm::RS256).unwrap();
-    jwk.common.key_id = Some(r.kid.clone());
-    Json(JwkSet { keys: vec![jwk] })
+    Json(r.signing.lock().unwrap().public(Instant::now()))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,10 +224,16 @@ async fn authorize(
     if store.codes.len() >= 256 {
         return Err(error("temporarily_unavailable"));
     }
+    if r.signing.lock().unwrap().active.is_none() {
+        return Err(error("temporarily_unavailable"));
+    }
     let code = random();
     store.codes.insert(
         code.clone(),
         Code {
+            subject: r.user.clone(),
+            client: q.client_id,
+            redirect: q.redirect_uri,
             challenge: q.code_challenge,
             nonce: q.nonce,
             until: now + Duration::from_secs(60),
@@ -272,6 +283,15 @@ async fn token(
     if Some(&r.client) != q.client_id.as_ref() {
         return Err(error("invalid_client"));
     }
+    match q.grant_type.as_str() {
+        "authorization_code" if q.refresh_token.is_some() => return Err(error("invalid_request")),
+        "refresh_token"
+            if q.code.is_some() || q.code_verifier.is_some() || q.redirect_uri.is_some() =>
+        {
+            return Err(error("invalid_request"))
+        }
+        _ => {}
+    }
     if q.scope.as_deref().is_some_and(|s| s != "openid") {
         return Err(error("invalid_scope"));
     }
@@ -294,7 +314,9 @@ async fn token(
             let id = q.code.ok_or_else(invalid)?;
             let code = store.consume_code(&id).ok_or_else(invalid)?;
             let v = q.code_verifier.ok_or_else(invalid)?;
-            if q.redirect_uri.as_deref() != Some(CALLBACK)
+            if code.subject != r.user
+                || code.client != r.client
+                || q.redirect_uri.as_deref() != Some(code.redirect.as_str())
                 || !(43..=128).contains(&v.len())
                 || !v
                     .bytes()
@@ -312,7 +334,12 @@ async fn token(
                 return Err(error("temporarily_unavailable"));
             }
             let mut header = Header::new(Algorithm::RS256);
-            header.kid = Some(r.kid.clone());
+            let keys = r.signing.lock().unwrap();
+            let signer = keys
+                .active
+                .as_ref()
+                .ok_or_else(|| error("temporarily_unavailable"))?;
+            header.kid = Some(signer.kid.clone());
             let iat = jsonwebtoken::get_current_timestamp();
             tokens.id_token = Some(
                 encode(
@@ -325,7 +352,7 @@ async fn token(
                         iat,
                         exp: iat + 120,
                     },
-                    &r.key,
+                    &signer.key,
                 )
                 .map_err(|_| error("server_error"))?,
             );
@@ -452,9 +479,23 @@ async fn logout(
     State(r): State<Tenant>,
     h: HeaderMap,
     uri: axum::http::Uri,
-    form: Result<Form<Logout>, FormRejection>,
+    body: axum::body::Bytes,
 ) -> Result<Response, StatusCode> {
-    let Form(q) = form.map_err(|_| StatusCode::BAD_REQUEST)?;
+    use axum::extract::FromRequest;
+    let q = if body.is_empty() {
+        Logout {
+            client_id: None,
+            post_logout_redirect_uri: None,
+        }
+    } else {
+        let mut req = axum::extract::Request::new(axum::body::Body::from(body));
+        *req.method_mut() = axum::http::Method::POST;
+        *req.headers_mut() = h.clone();
+        Form::<Logout>::from_request(req, &())
+            .await
+            .map_err(|_| StatusCode::BAD_REQUEST)?
+            .0
+    };
     if uri.query().is_some() {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -469,25 +510,20 @@ async fn logout(
     Ok(response)
 }
 fn fixture(name: &str) -> Tenant {
-    let output = Command::new("openssl")
-        .args([
-            "genpkey",
-            "-algorithm",
-            "RSA",
-            "-pkeyopt",
-            "rsa_keygen_bits:2048",
-        ])
-        .output()
-        .expect("OpenSSL required");
-    assert!(output.status.success());
-    let key = EncodingKey::from_rsa_pem(&output.stdout).unwrap();
+    let mut signing = signing::Keys::default();
+    signing
+        .install(
+            signing::Signer::generate().expect("OpenSSL required"),
+            Instant::now(),
+        )
+        .unwrap();
     Arc::new(Realm {
+        limits: limits::Budgets::new(),
         issuer: format!("http://{HOST}/{name}"),
         client: format!("{name}-web"),
         user: format!("{name}-alice"),
         accounts: None,
-        key,
-        kid: random(),
+        signing: Mutex::new(signing),
         store: Mutex::default(),
     })
 }
@@ -506,7 +542,7 @@ async fn require_realm(
             return Err(StatusCode::NOT_FOUND);
         }
     }
-    Ok(next.run(request).await)
+    realm.limits.run(request, next).await
 }
 
 fn routes(realm: Tenant) -> Router {
@@ -528,14 +564,18 @@ fn routes(realm: Tenant) -> Router {
 // Optional local control plane. No HTTP request can change fixture state.
 fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
     let mut args = line.split_whitespace();
-    let enabled = match args.next() {
-        Some("enable") => true,
-        Some("disable") => false,
-        _ => return Err(()),
-    };
+    let command = args.next().ok_or(())?;
     let realm = match args.next() {
         Some("east") => east,
         Some("west") => west,
+        _ => return Err(()),
+    };
+    let enabled = match command {
+        "enable" => true,
+        "disable" => false,
+        "rotate" | "revoke" if args.next() == Some("keys") && args.next().is_none() => {
+            return signing::administer(realm, command)
+        }
         _ => return Err(()),
     };
     let principal = match args.next() {
@@ -580,7 +620,7 @@ async fn main() {
             for line in std::io::stdin().lines().map_while(Result::ok) {
                 match operate(&line, &east, &west) {
                     Ok(()) => eprintln!("Applied"),
-                    Err(()) => eprintln!("Expected: enable|disable REALM realm|USER_ID|CLIENT_ID"),
+                    Err(()) => eprintln!("Rejected control command"),
                 }
             }
         });
@@ -724,6 +764,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn exchanged_codes_require_the_original_authorization_context() {
+        let realm = fixture("east");
+        for mismatch in ["subject", "client", "redirect", "expiry"] {
+            let code = start(&realm).await.unwrap();
+            {
+                let mut store = realm.store.lock().unwrap();
+                let pending = store.codes.get_mut(&code).unwrap();
+                match mismatch {
+                    "subject" => pending.subject = "west-alice".into(),
+                    "client" => pending.client = "west-web".into(),
+                    "redirect" => pending.redirect = "https://invalid.example".into(),
+                    _ => pending.until = Instant::now(),
+                }
+            }
+            assert!(token(State(realm.clone()), exchange(&realm, code.clone()))
+                .await
+                .is_err());
+            assert!(token(State(realm.clone()), exchange(&realm, code))
+                .await
+                .is_err());
+            assert!(realm.store.lock().unwrap().sessions.is_empty());
+        }
+    }
+
+    #[tokio::test]
     async fn userinfo_and_logout_reject_invalid_session_bindings() {
         let realm = fixture("east");
         let code = start(&realm).await.unwrap();
@@ -765,6 +830,9 @@ mod tests {
             store.codes.insert(
                 id.into(),
                 Code {
+                    subject: "east-alice".into(),
+                    client: "east-web".into(),
+                    redirect: CALLBACK.into(),
                     challenge: random(),
                     nonce: random(),
                     until,
