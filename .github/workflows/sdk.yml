@@ -21,6 +21,7 @@ jobs:
           cargo build --locked --example oidc
           issuer=target/debug/examples/oidc
           python -B tests/issuer_transition.py "$issuer" "$issuer"
+          python -B tests/oidc_services.py "$issuer"
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"
