@@ -34,3 +34,6 @@ throttle other clients sharing a verifier. Fixed windows allow bursts across
 boundaries and restarting the issuer resets state. Production use requires
 human review, trusted ingress identity, limits before expensive request
 parsing and shared counters across replicas.
+
+The separate [PostgreSQL adapter](m1-realm-isolation.md) exercises
+cross-worker failure budgets for preconfigured direct peers.

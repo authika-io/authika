@@ -1,9 +1,13 @@
 //! Internal persistence adapter. The caller must enforce authorization.
+pub mod attempts;
 pub mod clients;
+pub mod confidential;
 #[cfg(test)]
 mod consistency;
 pub mod pool;
+pub mod sessions;
 pub mod users;
+use crate::organization::RealmUser;
 use crate::realm::{RealmSlug, RealmState};
 use clients::PublicClient;
 use pool::PoolLimits;
@@ -33,11 +37,44 @@ pub struct RealmRecord {
 pub struct RealmScope(Uuid);
 
 impl RealmScope {
-    pub fn from_verified_realm(id: Uuid) -> Result<Self, RepositoryError> {
-        if id.is_nil() {
+    /// Compare the independently authorized tenant with the resolved route.
+    /// This does not authenticate callers or grant any operation permission.
+    pub fn for_route(authorized: Uuid, routed: Uuid) -> Result<Self, RepositoryError> {
+        if authorized.is_nil() || routed.is_nil() {
             return Err(RepositoryError::InvalidId);
         }
-        Ok(Self(id))
+        if authorized != routed {
+            return Err(RepositoryError::Unavailable);
+        }
+        Ok(Self(authorized))
+    }
+
+    fn user_id(self, target: RealmUser) -> Result<Uuid, RepositoryError> {
+        if target.realm != self.0 {
+            return Err(RepositoryError::Unavailable);
+        }
+        if target.user.is_nil() {
+            return Err(RepositoryError::InvalidId);
+        }
+        Ok(target.user)
+    }
+
+    #[cfg(test)]
+    fn fixture(id: Uuid) -> Result<Self, RepositoryError> {
+        Self::for_route(id, id)
+    }
+
+    #[cfg(test)]
+    fn subject(self, user: Uuid) -> RealmUser {
+        RealmUser {
+            realm: self.0,
+            user,
+        }
+    }
+
+    #[cfg(test)]
+    fn public(self, id: &str) -> PublicClient<'_> {
+        PublicClient::parse(self.0, "public", id).unwrap()
     }
 }
 
@@ -77,10 +114,12 @@ impl RealmRepository {
     pub async fn eligible(
         &self,
         scope: RealmScope,
-        user: Uuid,
-        client: &str,
+        user: RealmUser,
+        client: PublicClient<'_>,
         redirect: &str,
     ) -> Result<bool, RepositoryError> {
+        let user = scope.user_id(user)?;
+        let client = client.scoped_id(scope)?;
         sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM active_identities
              WHERE realm_id=$1 AND user_id=$2 AND client_id=$3 AND redirect_uri=$4)",
@@ -99,12 +138,10 @@ impl RealmRepository {
     pub async fn create_user(
         &self,
         scope: RealmScope,
-        user: Uuid,
+        user: RealmUser,
         login: &str,
     ) -> Result<(), RepositoryError> {
-        if user.is_nil() {
-            return Err(RepositoryError::InvalidId);
-        }
+        let user = scope.user_id(user)?;
         let result = sqlx::query(
             "INSERT INTO users (realm_id,id,login)
              SELECT id,$2,$3 FROM realms WHERE id=$1 AND state='active' FOR SHARE",
@@ -120,17 +157,6 @@ impl RealmRepository {
         } else {
             Err(RepositoryError::Unavailable)
         }
-    }
-
-    /// Register the public client and its initial callback together.
-    pub async fn register_public_client(
-        &self,
-        scope: RealmScope,
-        client: &str,
-        redirect: &str,
-    ) -> Result<(), RepositoryError> {
-        let client = PublicClient::parse(scope.0, "public", client)?;
-        self.register_client(scope, client, redirect).await
     }
 
     /// Requires a trusted administrator scope independent of the submitted target.
@@ -202,9 +228,14 @@ impl RealmRepository {
     }
 
     /// Internal lookup only. A successful lookup does not grant authorization.
-    pub async fn resolve_active(&self, slug: &RealmSlug) -> Result<Option<Uuid>, RepositoryError> {
-        sqlx::query_scalar("SELECT id FROM realms WHERE slug = $1 AND state = 'active'")
+    pub async fn resolve_active(
+        &self,
+        scope: RealmScope,
+        slug: &RealmSlug,
+    ) -> Result<Option<Uuid>, RepositoryError> {
+        sqlx::query_scalar("SELECT id FROM realms WHERE slug = $1 AND state = 'active' AND id=$2")
             .bind(slug.as_str())
+            .bind(scope.0)
             .fetch_optional(&self.pool)
             .await
             .map_err(|_| RepositoryError::Internal)
@@ -305,24 +336,24 @@ mod tests {
         let a = local_repo(options.clone()).await;
         let b = local_repo(options).await;
         let east =
-            RealmScope::from_verified_realm(a.create(Uuid::new_v4(), &slug()).await.unwrap().id)
-                .unwrap();
+            RealmScope::fixture(a.create(Uuid::new_v4(), &slug()).await.unwrap().id).unwrap();
         let west =
-            RealmScope::from_verified_realm(b.create(Uuid::new_v4(), &slug()).await.unwrap().id)
-                .unwrap();
+            RealmScope::fixture(b.create(Uuid::new_v4(), &slug()).await.unwrap().id).unwrap();
         let user = Uuid::new_v4();
         let uri = "https://example.test/return";
         let results = tokio::join!(
-            a.create_user(east, user, "alice"),
-            b.create_user(east, user, "alice")
+            a.create_user(east, east.subject(user), "alice"),
+            b.create_user(east, east.subject(user), "alice")
         );
         assert!(matches!(
             results,
             (Ok(()), Err(RepositoryError::Conflict)) | (Err(RepositoryError::Conflict), Ok(()))
         ));
-        b.create_user(west, user, "alice").await.unwrap();
+        b.create_user(west, west.subject(user), "alice")
+            .await
+            .unwrap();
         assert_eq!(
-            a.register_public_client(east, "web", "https://example.test/*")
+            a.register_client(east, east.public("web"), "https://example.test/*")
                 .await,
             Err(RepositoryError::InvalidRegistration)
         );
@@ -339,27 +370,47 @@ mod tests {
             registrations,
             (Ok(()), Err(RepositoryError::Conflict)) | (Err(RepositoryError::Conflict), Ok(()))
         ));
-        assert!(a.eligible(east, user, "web", uri).await.unwrap());
-        assert!(!b.eligible(west, user, "web", uri).await.unwrap());
-        assert!(!a
-            .eligible(east, user, "web", &format!("{uri}/"))
+        assert!(a
+            .eligible(east, east.subject(user), east.public("web"), uri)
             .await
             .unwrap());
-        b.register_public_client(west, "web", uri).await.unwrap();
+        assert!(!b
+            .eligible(west, west.subject(user), west.public("web"), uri)
+            .await
+            .unwrap());
+        assert!(!a
+            .eligible(
+                east,
+                east.subject(user),
+                east.public("web"),
+                &format!("{uri}/")
+            )
+            .await
+            .unwrap());
+        b.register_client(west, west.public("web"), uri)
+            .await
+            .unwrap();
         a.disable(east, east.0, 0).await.unwrap().unwrap();
-        assert!(!a.eligible(east, user, "web", uri).await.unwrap());
-        assert!(b.eligible(west, user, "web", uri).await.unwrap());
+        assert!(!a
+            .eligible(east, east.subject(user), east.public("web"), uri)
+            .await
+            .unwrap());
+        assert!(b
+            .eligible(west, west.subject(user), west.public("web"), uri)
+            .await
+            .unwrap());
         assert_eq!(
-            a.register_public_client(east, "disabled", uri).await,
+            a.register_client(east, east.public("disabled"), uri).await,
             Err(RepositoryError::Unavailable)
         );
         a.pool.close().await;
         assert_eq!(
-            a.register_public_client(west, "closed", uri).await,
+            a.register_client(west, west.public("closed"), uri).await,
             Err(RepositoryError::Internal)
         );
         assert_eq!(
-            b.create_user(east, Uuid::new_v4(), "bob").await,
+            b.create_user(east, east.subject(Uuid::new_v4()), "bob")
+                .await,
             Err(RepositoryError::Unavailable)
         );
     }
@@ -387,10 +438,14 @@ mod tests {
             | (Err(RepositoryError::Conflict), Ok(row)) => row,
             other => panic!("unexpected insert results: {other:?}"),
         };
+        let scope = RealmScope::fixture(first.id).unwrap();
         assert_eq!(first.slug, shared);
         assert_eq!(first.version, 0);
         assert_eq!(first.state, RealmState::Active);
-        assert_eq!(a.resolve_active(&shared).await.unwrap(), Some(first.id));
+        assert_eq!(
+            a.resolve_active(scope, &shared).await.unwrap(),
+            Some(first.id)
+        );
         assert_eq!(
             a.create(first.id, &slug()).await,
             Err(RepositoryError::Internal)
@@ -399,9 +454,8 @@ mod tests {
             a.create(Uuid::nil(), &slug()).await,
             Err(RepositoryError::InvalidId)
         );
-        let scope = RealmScope::from_verified_realm(first.id).unwrap();
         let other = b.create(Uuid::new_v4(), &slug()).await.unwrap();
-        let other_scope = RealmScope::from_verified_realm(other.id).unwrap();
+        let other_scope = RealmScope::fixture(other.id).unwrap();
         assert_eq!(a.read(scope, other.id).await.unwrap(), None);
         assert_eq!(a.disable(scope, other.id, 0).await.unwrap(), None);
         assert_eq!(
@@ -429,11 +483,11 @@ mod tests {
         assert_eq!(disabled.version, 1);
         assert_eq!(a.read(scope, first.id).await.unwrap(), Some(disabled));
         assert_eq!(a.disable(scope, first.id, 1).await.unwrap(), None);
-        assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
+        assert_eq!(a.resolve_active(scope, &shared).await.unwrap(), None);
         assert_eq!(a.reactivate(other_scope, first.id, 1).await.unwrap(), None);
         assert_eq!(a.reactivate(scope, first.id, -1).await.unwrap(), None);
         assert_eq!(a.reactivate(scope, first.id, 0).await.unwrap(), None);
-        assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
+        assert_eq!(a.resolve_active(scope, &shared).await.unwrap(), None);
         let pair = tokio::join!(
             a.reactivate(scope, first.id, 1),
             b.reactivate(scope, first.id, 1)
@@ -444,7 +498,10 @@ mod tests {
         };
         assert_eq!(active.state, RealmState::Active);
         assert_eq!(active.version, 2);
-        assert_eq!(a.resolve_active(&shared).await.unwrap(), Some(first.id));
+        assert_eq!(
+            a.resolve_active(scope, &shared).await.unwrap(),
+            Some(first.id)
+        );
         assert_eq!(a.reactivate(scope, first.id, 2).await.unwrap(), None);
         assert_eq!(a.disable(scope, first.id, 0).await.unwrap(), None);
         assert_eq!(a.read(scope, first.id).await.unwrap(), Some(active));
@@ -456,7 +513,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(a.reactivate(scope, first.id, i64::MAX).await.unwrap(), None);
-        assert_eq!(a.resolve_active(&shared).await.unwrap(), None);
+        assert_eq!(a.resolve_active(scope, &shared).await.unwrap(), None);
         sqlx::query("UPDATE realms SET version = $1 WHERE id = $2")
             .bind(i64::MAX)
             .bind(other.id)
@@ -480,7 +537,7 @@ mod tests {
             Err(RepositoryError::Internal)
         );
         assert_eq!(
-            a.resolve_active(&shared).await,
+            a.resolve_active(scope, &shared).await,
             Err(RepositoryError::Internal)
         );
     }
