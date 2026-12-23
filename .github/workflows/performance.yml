@@ -1,0 +1,42 @@
+name: Paired liveness benchmark
+on:
+  pull_request:
+    paths:
+      - 'apps/server/src/**'
+      - 'crates/iam-core/src/**'
+      - 'tools/regression.py'
+      - 'tools/resources.py'
+      - 'tests/regression.py'
+      - '.github/workflows/performance.yml'
+permissions:
+  contents: read
+jobs:
+  compare-liveness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: baseline
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Build both revisions independently
+        run: |
+          set -euo pipefail
+          for revision in baseline candidate; do
+            (cd "$revision" && cargo build --locked --release -p authika-server)
+          done
+      - name: Report paired samples
+        working-directory: candidate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 -B tests/regression.py
+          python3 -B tests/resources.py
+          echo "Base $BASE_SHA and candidate $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B -m tools.regression ../baseline/target/release/authika-server target/release/authika-server | tee -a "$GITHUB_STEP_SUMMARY"
