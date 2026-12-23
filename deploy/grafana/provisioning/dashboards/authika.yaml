@@ -1,0 +1,18 @@
+{
+  "apiVersion": 1,
+  "providers": [
+    {
+      "name": "authika-http",
+      "orgId": 1,
+      "folder": "Authika operations",
+      "folderUid": "authika-operations",
+      "type": "file",
+      "disableDeletion": true,
+      "allowUiUpdates": false,
+      "updateIntervalSeconds": 60,
+      "options": {
+        "path": "/var/lib/grafana/dashboards/authika"
+      }
+    }
+  ]
+}
