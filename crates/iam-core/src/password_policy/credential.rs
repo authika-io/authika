@@ -69,6 +69,7 @@ impl Verifier {
 pub struct Credential {
     account: Account,
     history: History,
+    minimum: usize,
     records: HashMap<Uuid, Verifier>,
 }
 
@@ -90,6 +91,7 @@ impl Credential {
         Ok(Self {
             account,
             history,
+            minimum: policy.minimum,
             records,
         })
     }
@@ -122,7 +124,10 @@ impl Credential {
         input: &str,
         screen: impl FnOnce(&str) -> Screening,
     ) -> Result<u64, Denied> {
-        if self.account != account || expected != self.history.revision {
+        if self.account != account
+            || expected != self.history.revision
+            || policy.minimum < self.minimum
+        {
             return Err(Denied);
         }
         policy
@@ -139,6 +144,7 @@ impl Credential {
                         _ => Comparison::Unavailable,
                     }
                 })?;
+        self.minimum = policy.minimum;
         self.records.insert(id, staged);
         self.records
             .retain(|key, _| self.history.entries.contains(key));

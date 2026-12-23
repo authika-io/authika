@@ -22,6 +22,7 @@ jobs:
           issuer=target/debug/examples/oidc
           python -B tests/issuer_transition.py "$issuer" "$issuer"
           python -B tests/oidc_services.py "$issuer"
+          python -B tests/oidc_signing.py "$issuer"
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"

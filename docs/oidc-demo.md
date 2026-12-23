@@ -48,7 +48,7 @@ Type one command per line in the server terminal. For example, try
 exercise the other realm. Keep standard input under operator control.
 The HTTP API has no administrative endpoints.
 
-Each fixture contains one user and one client. Disabling either immediately
+Each fixture contains one user and one public client. Disabling either immediately
 clears that realm's pending codes and sessions under the same lock used for
 exchange. Enabling one principal leaves any other disabled principal blocked.
 After reactivation, start a new flow. Replaying a redeemed code also revokes
@@ -170,3 +170,24 @@ both the registered `client_id` and `post_logout_redirect_uri` matching
 session intact. Only one concurrent logout can succeed. No credentials
 appear in the redirect. This local extension does not implement full
 OIDC RP-Initiated Logout or browser single sign-out.
+
+## Local signing controls (#94, #99, #100)
+
+Start the issuer with `--console` on a trusted terminal. Use `rotate east keys`
+to install a new ephemeral RSA signer. The old public key remains in JWKS
+for 180 seconds, covering the 120-second ID token lifetime and 60 seconds
+of leeway. A second rotation during overlap fails. JWKS has a no-store
+cache policy. Each verifier must select the correct issuer and key ID,
+check RS256, audience, issuer, expiration and the original nonce.
+
+For emergency invalidation, `revoke east keys` removes both keys and
+invalidates that realm's pending codes and sessions. New authorizations
+fail until `rotate east keys` succeeds. Verifiers that retained an old key
+can still accept old tokens independently. Repeat with west to manage
+that realm separately. No private-key persistence or external key service
+is provided. Production custody and incident recovery require human review.
+
+Run `python3 -B tests/oidc_signing.py target/debug/examples/oidc` with
+the local port free. The suite also checks the disabled realm and
+credential redaction. See [request limits](m1-limits.md) and the separate
+[administration example](m1-admin.md).

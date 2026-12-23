@@ -51,8 +51,8 @@ def exercise(command, realm, rotate):
 
 
 @contextmanager
-def local_issuer(binary="target/debug/examples/oidc", *args):
-    with subprocess.Popen([binary, *args]) as issuer:
+def local_issuer(binary="target/debug/examples/oidc", *args, **options):
+    with subprocess.Popen([binary, *args], **options) as issuer:
         try:
             for _ in range(100):
                 if issuer.poll() is not None:
@@ -64,7 +64,7 @@ def local_issuer(binary="target/debug/examples/oidc", *args):
                     time.sleep(0.1)
             else:
                 raise TimeoutError("Issuer unavailable")
-            yield
+            yield issuer
         finally:
             issuer.terminate()
 
