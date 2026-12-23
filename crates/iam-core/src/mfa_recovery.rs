@@ -63,6 +63,13 @@ fn generate() -> Result<(Issued, Vec<Output>), Denied> {
     Ok((Issued(codes), hashes))
 }
 
+/// The policy service must authorize the actor and evaluate mandatory MFA.
+/// A missing or unavailable policy must never default to allowing removal.
+pub enum LastFactor {
+    Required,
+    MayRemove,
+}
+
 struct Pending {
     session: Uuid,
     factor: Uuid,
@@ -153,7 +160,8 @@ impl Enrollment {
 
     pub fn cancel(&mut self, session: Option<Session>, now: Instant) -> Result<(), Denied> {
         let s = self.authorize(session, now, true)?;
-        if self.pending.as_ref().ok_or(Denied)?.session != s.id {
+        let pending = self.pending.as_ref().ok_or(Denied)?;
+        if pending.session != s.id || now >= pending.expires {
             return Err(Denied);
         }
         self.pending = None;
@@ -161,20 +169,25 @@ impl Enrollment {
         Ok(())
     }
 
-    /// A trusted verifier binds its possession result to this session and pending revision.
+    /// Invoke a trusted possession verifier only after checking the pending ceremony.
+    /// The verifier must check the evidence against the supplied session, revision
+    /// and exact factor. Invalid evidence and verifier outages both return Denied.
     pub fn confirm(
         &mut self,
         session: Option<Session>,
-        verified_factor: Uuid,
+        verify: impl FnOnce(Session, Uuid) -> Result<Uuid, Denied>,
         now: Instant,
     ) -> Result<Issued, Denied> {
         let s = self.authorize(session, now, true)?;
         let pending = self.pending.as_ref().ok_or(Denied)?;
-        if pending.session != s.id || pending.factor != verified_factor || now >= pending.expires {
+        if pending.session != s.id || now >= pending.expires {
+            return Err(Denied);
+        }
+        if verify(s, pending.factor)? != pending.factor {
             return Err(Denied);
         }
         let (issued, hashes) = generate()?;
-        self.active = Some(verified_factor);
+        self.active = Some(pending.factor);
         self.pending = None;
         self.codes = hashes;
         self.revision += 1;
@@ -194,9 +207,19 @@ impl Enrollment {
         Ok(issued)
     }
 
-    pub fn remove(&mut self, session: Option<Session>, now: Instant) -> Result<(), Denied> {
-        self.authorize(session, now, true)?;
-        self.active.take().ok_or(Denied)?;
+    /// Resolve permission for this active factor under the same exclusive access.
+    pub fn remove(
+        &mut self,
+        session: Option<Session>,
+        policy: impl FnOnce(Session, Uuid) -> Result<LastFactor, Denied>,
+        now: Instant,
+    ) -> Result<(), Denied> {
+        let s = self.authorize(session, now, true)?;
+        let factor = self.active.ok_or(Denied)?;
+        if !matches!(policy(s, factor)?, LastFactor::MayRemove) {
+            return Err(Denied);
+        }
+        self.active = None;
         self.codes.clear();
         self.revision += 1;
         Ok(())
@@ -245,11 +268,26 @@ mod tests {
         (Enrollment::new(account, now).unwrap(), s, now)
     }
 
+    fn possession(session: Session, factor: Uuid) -> Result<Uuid, Denied> {
+        if session.id == Uuid::from_u128(3) && session.revision == 1 && factor == FACTOR {
+            Ok(factor)
+        } else {
+            Err(Denied)
+        }
+    }
+
+    fn permit(_: Session, _: Uuid) -> Result<LastFactor, Denied> {
+        Ok(LastFactor::MayRemove)
+    }
+
     fn enrolled() -> (Enrollment, Session, Instant, Vec<String>) {
         let (mut state, mut s, now) = fixture();
         state.begin(Some(s), FACTOR, now).unwrap();
         s.revision = state.revision();
-        let codes = state.confirm(Some(s), FACTOR, now).unwrap().into_codes();
+        let codes = state
+            .confirm(Some(s), possession, now)
+            .unwrap()
+            .into_codes();
         s.revision = state.revision();
         (state, s, now, codes)
     }
@@ -284,17 +322,23 @@ mod tests {
             id: Uuid::from_u128(6),
             ..s
         });
-        assert!(state.confirm(other, FACTOR, now).is_err());
+        assert!(state.confirm(other, possession, now).is_err());
         assert!(state.cancel(other, now).is_err());
-        assert!(state.confirm(Some(s), Uuid::nil(), now).is_err());
+        assert!(state.confirm(Some(s), |_, _| Err(Denied), now).is_err());
+        assert!(state
+            .confirm(Some(s), |_, _| Ok(Uuid::new_v4()), now)
+            .is_err());
         state.cancel(Some(s), now).unwrap();
         s.revision = state.revision();
-        assert!(state.confirm(Some(s), FACTOR, now).is_err());
+        assert!(state.confirm(Some(s), possession, now).is_err());
         state.begin(Some(s), FACTOR, now).unwrap();
         s.revision = state.revision();
         s.reauthenticated = Some(now + WINDOW);
-        assert!(state.confirm(Some(s), FACTOR, now + WINDOW).is_err());
-        assert!(state.confirm(Some(s), FACTOR, now).is_err());
+        assert_eq!(state.cancel(Some(s), now + WINDOW), Err(Denied));
+        assert!(state
+            .confirm(Some(s), |_, _| unreachable!(), now + WINDOW)
+            .is_err());
+        assert!(state.confirm(Some(s), possession, now).is_err());
     }
 
     #[test]
@@ -328,7 +372,7 @@ mod tests {
             format!("{:?}", state.redeem(Some(s), "private", now)),
             "Err(Denied)"
         );
-        assert_eq!(state.remove(Some(s), now), Err(Denied));
+        assert_eq!(state.remove(Some(s), permit, now), Err(Denied));
         assert!(state.replace_codes(Some(s), now).is_err());
         s.reauthenticated = None;
         assert_eq!(codes.len(), COUNT);
@@ -345,7 +389,7 @@ mod tests {
         let (mut state, mut s, now, codes) = enrolled();
         s.proven_factor = Some(FACTOR);
         let fresh = state.replace_codes(Some(s), now).unwrap().into_codes();
-        assert!(state.remove(Some(s), now).is_err());
+        assert!(state.remove(Some(s), permit, now).is_err());
         s.revision = state.revision();
         assert!(state.redeem(Some(s), &codes[0], now).is_err());
         assert!(state
@@ -354,12 +398,13 @@ mod tests {
                     proven_factor: Some(Uuid::nil()),
                     ..s
                 }),
+                permit,
                 now
             )
             .is_err());
-        assert!(state.remove(Some(s), now + WINDOW).is_err());
+        assert!(state.remove(Some(s), permit, now + WINDOW).is_err());
         s.reauthenticated = Some(now + WINDOW);
-        state.remove(Some(s), now + WINDOW).unwrap();
+        state.remove(Some(s), permit, now + WINDOW).unwrap();
         s.revision = state.revision();
         assert!(state.redeem(Some(s), &fresh[0], now + WINDOW).is_err());
     }
@@ -381,5 +426,96 @@ mod tests {
             let second = scope.spawn(attempt);
             assert_ne!(first.join().unwrap(), second.join().unwrap());
         });
+    }
+
+    #[test]
+    fn cancellation_racing_confirmation_has_exactly_one_effect() {
+        let (mut state, mut s, now) = fixture();
+        state.begin(Some(s), FACTOR, now).unwrap();
+        s.revision = state.revision();
+        assert!(state.confirm(Some(s), |_, _| Err(Denied), now).is_err());
+        assert_eq!(state.revision(), s.revision);
+        let locked = std::sync::Mutex::new(state);
+        let confirmed = std::thread::scope(|scope| {
+            let confirm = scope.spawn(|| {
+                locked
+                    .lock()
+                    .unwrap()
+                    .confirm(Some(s), possession, now)
+                    .is_ok()
+            });
+            let cancel = scope.spawn(|| locked.lock().unwrap().cancel(Some(s), now).is_ok());
+            let won = confirm.join().unwrap();
+            assert_ne!(won, cancel.join().unwrap());
+            won
+        });
+        let mut state = locked.into_inner().unwrap();
+        assert_eq!(state.revision(), s.revision + 1);
+        assert!(state.pending.is_none());
+        assert_eq!(state.active.is_some(), confirmed);
+        assert_eq!(state.codes.len(), if confirmed { COUNT } else { 0 });
+        assert!(state.confirm(Some(s), |_, _| unreachable!(), now).is_err());
+        assert!(state.cancel(Some(s), now).is_err());
+    }
+
+    #[test]
+    fn mandatory_factor_and_policy_outages_preserve_all_credentials() {
+        let (mut state, mut s, now, codes) = enrolled();
+        s.proven_factor = Some(FACTOR);
+        let foreign = Session {
+            account: Account {
+                realm: Uuid::new_v4(),
+                ..s.account
+            },
+            ..s
+        };
+        for actor in [
+            None,
+            Some(foreign),
+            Some(Session {
+                reauthenticated: None,
+                ..s
+            }),
+        ] {
+            assert_eq!(state.remove(actor, |_, _| unreachable!(), now), Err(Denied));
+        }
+        assert_eq!(
+            state.remove(
+                Some(s),
+                |actor, target| {
+                    assert!(actor.account == s.account);
+                    assert_eq!(actor.id, s.id);
+                    assert_eq!(actor.revision, s.revision);
+                    assert_eq!(target, FACTOR);
+                    Ok(LastFactor::Required)
+                },
+                now
+            ),
+            Err(Denied)
+        );
+        assert_eq!(state.remove(Some(s), |_, _| Err(Denied), now), Err(Denied));
+        assert_eq!(state.revision(), s.revision);
+        assert_eq!(state.active, Some(FACTOR));
+        assert_eq!(state.codes.len(), COUNT);
+        state.redeem(Some(s), &codes[0], now).unwrap();
+    }
+
+    #[test]
+    fn removal_racing_recovery_consumes_one_revision() {
+        let (state, mut s, now, codes) = enrolled();
+        s.proven_factor = Some(FACTOR);
+        let locked = std::sync::Mutex::new(state);
+        let removed = std::thread::scope(|scope| {
+            let remove = scope.spawn(|| locked.lock().unwrap().remove(Some(s), permit, now));
+            let redeem = scope.spawn(|| locked.lock().unwrap().redeem(Some(s), &codes[0], now));
+            let won = remove.join().unwrap().is_ok();
+            assert_ne!(won, redeem.join().unwrap().is_ok());
+            won
+        });
+        let mut state = locked.into_inner().unwrap();
+        assert_eq!(state.revision(), s.revision + 1);
+        assert_eq!(state.codes.len(), if removed { 0 } else { COUNT - 1 });
+        s.revision = state.revision();
+        assert_eq!(state.redeem(Some(s), &codes[0], now), Err(Denied));
     }
 }

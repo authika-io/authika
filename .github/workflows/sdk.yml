@@ -17,7 +17,9 @@ jobs:
       - name: Test clients against both local realms
         run: |
           source "$RUNNER_TEMP/sdk/bin/activate"
-          cargo test --locked -p iam-core flow::tests
+          cargo test --locked -p iam-core --lib -- flow:: broker:: devices:: mfa_recovery:: email_challenge:: step_up:: audit_events:: notifications::
+          cargo test --locked -p iam-core --test hosted_login
+          python -B tests/flows.py
           cargo build --locked --example oidc
           issuer=target/debug/examples/oidc
           python -B tests/issuer_transition.py "$issuer" "$issuer"
