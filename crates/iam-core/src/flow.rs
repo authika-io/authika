@@ -4,6 +4,7 @@ use std::{fmt, time::Instant};
 use uuid::Uuid;
 
 pub mod authentication;
+pub mod login;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Binding {
