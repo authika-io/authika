@@ -20,7 +20,7 @@ Run these commands from the server repository with the locked Rust
 toolchain and Python 3.
 
 ```sh
-cargo test --locked -p iam-core --test hosted_login
+cargo test --locked -p iam-core --test hosted_login --test authenticators
 cargo test --locked -p iam-core --lib -- flow:: broker:: devices:: mfa_recovery:: email_challenge:: step_up:: audit_events:: notifications::
 python3 -B tests/flows.py
 ```
