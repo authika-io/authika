@@ -17,6 +17,7 @@ pub mod flow;
 pub mod mfa_recovery;
 pub mod organization;
 pub mod password_policy;
+pub mod plugin_catalog;
 pub mod postgres;
 pub mod rate_limit;
 pub mod readiness;
