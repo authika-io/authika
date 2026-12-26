@@ -1,5 +1,5 @@
 //! Single-writer broker rehearsal. The adapter, directory and flow binding are trusted.
-//! No external provider connections, account provisioning or session issuance.
+//! No external connections or session issuance. Provision only synthetic accounts.
 use crate::{
     flow::{authentication::Provider, Binding},
     mfa_recovery::Session,
@@ -28,7 +28,39 @@ impl Metadata {
         audience: Uuid,
         secret_reference: Uuid,
     ) -> Result<Self, Denied> {
-        if !provider.enabled
+        let slug = RealmSlug::parse(tenant).map_err(|_| Denied)?;
+        Self::pinned(
+            provider,
+            format!("https://{}.example.invalid", slug.as_str()),
+            audience,
+            secret_reference,
+        )
+    }
+
+    /// Trusted, prevalidated offline metadata only. Never fetch this identifier.
+    /// Keep a strict subset of HTTPS issuer names and compare byte for byte.
+    pub fn pinned(
+        provider: Provider,
+        issuer: String,
+        audience: Uuid,
+        secret_reference: Uuid,
+    ) -> Result<Self, Denied> {
+        let mut parts = issuer.strip_prefix("https://").ok_or(Denied)?.split('/');
+        let host = parts.next().ok_or(Denied)?;
+        let (_, suffix) = host.rsplit_once('.').ok_or(Denied)?;
+        if issuer.len() > 2048
+            || host.len() > 253
+            || host
+                .split('.')
+                .any(|label| RealmSlug::parse(label).is_err())
+            || !suffix.bytes().all(|b| b.is_ascii_lowercase())
+            || parts.any(|part| {
+                matches!(part, "" | "." | "..")
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
+            })
+            || !provider.enabled
             || provider.id.is_nil()
             || provider.realm.is_nil()
             || audience.is_nil()
@@ -36,10 +68,9 @@ impl Metadata {
         {
             return Err(Denied);
         }
-        let slug = RealmSlug::parse(tenant).map_err(|_| Denied)?;
         Ok(Self {
             provider,
-            issuer: format!("https://{}.example.invalid", slug.as_str()),
+            issuer,
             audience,
             secret_reference,
         })
@@ -114,10 +145,33 @@ struct Attempt {
     link: Option<Link>,
 }
 
+/// The writer must enforce current local registration policy and atomically
+/// reject account or canonical contact collisions. Never upsert existing users.
+pub trait RegistrationDirectory: Directory {
+    fn create(
+        &mut self,
+        account: Account,
+        identity: &Verified,
+        display_label: Option<&str>,
+    ) -> Result<(), Denied>;
+}
+
+pub enum Registration<'a> {
+    Decline,
+    Accept { display_label: Option<&'a str> },
+}
+
+struct Pending {
+    binding: Binding,
+    started: Instant,
+    identity: Verified,
+}
+
 pub struct Broker {
     metadata: Metadata,
     policy: Policy,
     attempts: HashMap<Uuid, Attempt>,
+    pending: HashMap<Uuid, Pending>,
     links: HashMap<String, Account>,
 }
 
@@ -128,6 +182,7 @@ impl Broker {
             metadata,
             policy,
             attempts: HashMap::new(),
+            pending: HashMap::new(),
             links: HashMap::new(),
         }
     }
@@ -153,7 +208,12 @@ impl Broker {
         }
         self.attempts
             .retain(|_, a| now.saturating_duration_since(a.started) < Duration::from_secs(300));
-        if self.attempts.len() >= 256 || self.attempts.values().any(|a| a.binding == binding) {
+        self.pending
+            .retain(|_, a| now.saturating_duration_since(a.started) < Duration::from_secs(300));
+        if self.attempts.len() + self.pending.len() >= 256
+            || self.attempts.values().any(|a| a.binding == binding)
+            || self.pending.values().any(|a| a.binding == binding)
+        {
             return Err(Denied);
         }
         let (nonce, link) = if let Some(session) = link_to {
@@ -252,11 +312,66 @@ impl Broker {
         {
             return Err(Denied);
         }
-        Ok(if identity.profile_complete {
+        let decision = if identity.profile_complete {
             Decision::RegistrationRequired
         } else {
             Decision::ProfileRequired
-        })
+        };
+        self.pending.insert(
+            nonce,
+            Pending {
+                binding,
+                started: attempt.started,
+                identity,
+            },
+        );
+        Ok(decision)
+    }
+
+    /// Consume the server-held continuation, even on decline or failure.
+    /// Resolve current state again and retain the original interaction deadline.
+    pub fn register(
+        &mut self,
+        current: Callback,
+        choice: Registration<'_>,
+        directory: &mut impl RegistrationDirectory,
+    ) -> Result<Account, Denied> {
+        let pending = self.pending.remove(&current.nonce).ok_or(Denied)?;
+        let Registration::Accept { display_label } = choice else {
+            return Err(Denied);
+        };
+        let identity = pending.identity;
+        if current.binding != pending.binding
+            || current.provider.realm != pending.binding.realm
+            || current.provider.id != self.metadata.provider.id
+            || !current.provider.enabled
+            || current.state != RealmState::Active
+            || current.local_proof.is_some()
+            || current
+                .now
+                .checked_duration_since(pending.started)
+                .ok_or(Denied)?
+                >= Duration::from_secs(300)
+            || !self.policy.allow_registration
+            || (!identity.profile_complete && display_label.is_none())
+            || display_label.is_some_and(|label| {
+                label.is_empty()
+                    || label.len() > 128
+                    || label.trim() != label
+                    || label.chars().any(char::is_control)
+            })
+            || self.links.contains_key(&identity.subject)
+            || directory.conflicts(pending.binding.realm, &identity)?
+        {
+            return Err(Denied);
+        }
+        let account = Account {
+            realm: pending.binding.realm,
+            user: Uuid::new_v4(),
+        };
+        directory.create(account, &identity, display_label)?;
+        self.links.insert(identity.subject, account);
+        Ok(account)
     }
 }
 
@@ -495,5 +610,157 @@ mod tests {
         assert!(b
             .finish(callback, &mut Idp::Valid, &Local::Unavailable)
             .is_err());
+    }
+    #[test]
+    fn exact_offline_issuer() {
+        let issuer = "https://id.example.invalid/tenant/v2.0";
+        let metadata = Metadata::pinned(PROVIDER, issuer.into(), ID, ID).unwrap();
+        assert_eq!(metadata.issuer(), issuer);
+        for bad in [
+            "http://id.example.invalid",
+            "https://127.0.0.1",
+            "https://id.example.invalid:443",
+            "https://secret@id.example.invalid",
+            "https://id.example.invalid/../east",
+            "https://id.example.invalid/?state",
+            "https://id.example.invalid#fragment",
+        ] {
+            assert!(Metadata::pinned(PROVIDER, bad.into(), ID, ID).is_err());
+        }
+    }
+
+    #[derive(Default)]
+    struct Writer {
+        account: Option<Account>,
+        conflict: bool,
+        outage: bool,
+    }
+
+    impl Directory for Writer {
+        fn active(&self, account: Account) -> Result<bool, Denied> {
+            Ok(self.account == Some(account))
+        }
+        fn conflicts(&self, realm: Uuid, _: &Verified) -> Result<bool, Denied> {
+            Ok(realm != REALM || self.conflict || self.account.is_some())
+        }
+    }
+
+    impl RegistrationDirectory for Writer {
+        fn create(
+            &mut self,
+            account: Account,
+            identity: &Verified,
+            label: Option<&str>,
+        ) -> Result<(), Denied> {
+            if self.outage || self.conflicts(account.realm, identity)? {
+                return Err(Denied);
+            }
+            assert_eq!(identity.contact, Uuid::from_u128(4));
+            assert!(identity.profile_complete || label == Some("Example"));
+            self.account = Some(account);
+            Ok(())
+        }
+    }
+
+    const ACCEPT: Registration<'static> = Registration::Accept {
+        display_label: None,
+    };
+
+    #[test]
+    fn first_login_requires_complete_profile_and_current_authority() {
+        for scenario in 0..12 {
+            let mut broker = new();
+            let mut directory = Writer::default();
+            let mut cb = start(&mut broker, false);
+            assert!(matches!(
+                broker.finish(cb, &mut Idp::Incomplete, &directory),
+                Ok(Decision::ProfileRequired)
+            ));
+            let mut choice = Registration::Accept {
+                display_label: Some("Example"),
+            };
+            match scenario {
+                0 => choice = ACCEPT,
+                1 => choice = Registration::Decline,
+                2 => {
+                    choice = Registration::Accept {
+                        display_label: Some("sensitive\nlabel"),
+                    }
+                }
+                3 => cb.binding.realm = Uuid::new_v4(),
+                4 => cb.binding.client = Uuid::new_v4(),
+                5 => cb.state = RealmState::Disabled,
+                6 => cb.provider.enabled = false,
+                7 => cb.now += Duration::from_secs(300),
+                8 => broker.policy.allow_registration = false,
+                9 => directory.conflict = true,
+                10 => directory.outage = true,
+                _ => cb.binding.interaction = Uuid::new_v4(),
+            }
+            let error = broker.register(cb, choice, &mut directory).err().unwrap();
+            assert_eq!(format!("{error:?}"), "Denied");
+            assert!(broker.pending.is_empty());
+            assert!(broker.links.is_empty());
+            assert!(directory.account.is_none());
+        }
+    }
+
+    #[test]
+    fn registration_consumes_once_and_next_login_returns_existing_account() {
+        for mut adapter in [Idp::Incomplete, Idp::Valid] {
+            let mut broker = new();
+            let mut directory = Writer::default();
+            let cb = start(&mut broker, false);
+            let decision = broker.finish(cb, &mut adapter, &directory).unwrap();
+            let choice = match decision {
+                Decision::ProfileRequired => Registration::Accept {
+                    display_label: Some("Example"),
+                },
+                Decision::RegistrationRequired => ACCEPT,
+                _ => panic!("unexpected existing identity"),
+            };
+            assert!(broker
+                .begin(cb.binding, PROVIDER, Active, None, cb.now)
+                .is_err());
+            let account = broker.register(cb, choice, &mut directory).unwrap();
+            assert!(account.realm == REALM && directory.account == Some(account));
+            assert!(broker.register(cb, ACCEPT, &mut directory).is_err());
+            let next = start(&mut broker, false);
+            assert!(
+                matches!(broker.finish(next, &mut Idp::Valid, &directory), Ok(Decision::Existing(a)) if a == account)
+            );
+        }
+    }
+
+    #[test]
+    fn competing_registrations_only_create_one_account() {
+        let mut b = new();
+        let directory = Writer::default();
+        let attempts = [start(&mut b, false), start(&mut b, false)];
+        for cb in attempts {
+            assert!(matches!(
+                b.finish(cb, &mut Idp::Valid, &directory),
+                Ok(Decision::RegistrationRequired)
+            ));
+        }
+        let shared = Mutex::new((b, directory));
+        thread::scope(|s| {
+            let shared = &shared;
+            let workers = attempts.map(|cb| {
+                s.spawn(move || {
+                    let mut guard = shared.lock().unwrap();
+                    let (broker, directory) = &mut *guard;
+                    broker.register(cb, ACCEPT, directory)
+                })
+            });
+            assert_eq!(
+                workers
+                    .into_iter()
+                    .map(|w| w.join().unwrap())
+                    .filter(Result::is_ok)
+                    .count(),
+                1
+            );
+        });
     }
 }
