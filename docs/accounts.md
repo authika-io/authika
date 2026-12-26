@@ -68,3 +68,16 @@ deployment is provided. Production review must cover worker authorization,
 reliable delivery, protected database roles and backups, timing of the
 actual public response, canceling pending accounts and all other session
 stores. The local queue is intentionally volatile.
+
+### Credential upgrade evidence (#77)
+
+The disposable lifecycle test seeds an older Argon2id record. A wrong
+password returns only `Denied` and leaves the stored verifier unchanged.
+A successful verification on a second connection writes the current
+profile. The original connection verifies the result without changing
+the password revision or rehashing again. Assertions suppress verifier
+contents on failure. The core credential tests also cover fresh salts,
+invalid parameters, account isolation and history integrity.
+
+This completes the demo exercise. The [release review record](security/release-review.md)
+tracks the outstanding human review required before live credential use.

@@ -83,6 +83,11 @@ pub struct Credential {
 }
 
 impl Credential {
+    #[cfg(test)]
+    pub(crate) fn legacy_fixture(input: &str) -> String {
+        Verifier::create(input, PREVIOUS).unwrap().0
+    }
+
     // The durable schema tracks exactly three prior verifiers. A rehash
     // leaves the replacement revision unchanged. Reject truncated histories.
     fn stored_count(revision: u64) -> usize {
