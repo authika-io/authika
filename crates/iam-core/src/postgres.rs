@@ -6,6 +6,7 @@ pub mod confidential;
 #[cfg(test)]
 mod consistency;
 pub mod grants;
+pub mod organizations;
 pub mod pool;
 pub mod sessions;
 pub mod users;
