@@ -33,7 +33,7 @@ mod services;
 #[path = "oidc/signing.rs"]
 mod signing;
 
-const HOST: &str = "127.0.0.1:8081";
+const DEFAULT_PORT: u16 = 8081;
 const CALLBACK: &str = "http://127.0.0.1:9000/callback";
 type Tenant = Arc<Realm>;
 type Error = (StatusCode, Json<HashMap<&'static str, &'static str>>);
@@ -509,7 +509,12 @@ async fn logout(
     access(&r, h, true)?;
     Ok(response)
 }
+#[cfg(test)]
 fn fixture(name: &str) -> Tenant {
+    fixture_at(name, DEFAULT_PORT)
+}
+
+fn fixture_at(name: &str, port: u16) -> Tenant {
     let mut signing = signing::Keys::default();
     signing
         .install(
@@ -519,7 +524,7 @@ fn fixture(name: &str) -> Tenant {
         .unwrap();
     Arc::new(Realm {
         limits: limits::Budgets::new(),
-        issuer: format!("http://{HOST}/{name}"),
+        issuer: format!("http://127.0.0.1:{port}/{name}"),
         client: format!("{name}-web"),
         user: format!("{name}-alice"),
         accounts: None,
@@ -593,18 +598,39 @@ fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
 
 #[tokio::main]
 async fn main() {
-    let listener = tokio::net::TcpListener::bind(HOST).await.unwrap();
-    let mut east = fixture("east");
-    let mut west = fixture("west");
     let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [] => (),
-        [flag] if flag == "--console" => (),
+    let (requested, mode) = match args.as_slice() {
+        [flag, port, rest @ ..] if flag == "--port" => (
+            Some(port.parse::<u16>().expect("invalid loopback port")),
+            rest,
+        ),
+        rest => (None, rest),
+    };
+    let listener = tokio::net::TcpListener::bind((
+        std::net::Ipv4Addr::LOCALHOST,
+        requested.unwrap_or(DEFAULT_PORT),
+    ))
+    .await
+    .unwrap();
+    // Discovery, authorization responses and tokens share the bound address.
+    // Never derive the issuer from Host or forwarding headers.
+    let port = listener.local_addr().unwrap().port();
+    assert_ne!(port, 9000, "port reserved for the demo callback");
+    let mut east = fixture_at("east", port);
+    let mut west = fixture_at("west", port);
+    let console = match mode {
+        [] => false,
+        [flag] if flag == "--console" => true,
         #[cfg(unix)]
-        [flag, file] if flag == "--service-file" => services::provision(file, &mut east, &mut west)
-            .expect("cannot create private demo file"),
-        _ => panic!("expected --console or --service-file NEW_PATH (Unix)"),
-    }
+        [flag, file] if flag == "--service-file" => {
+            services::provision(file, &mut east, &mut west)
+                .expect("cannot create private demo file");
+            false
+        }
+        _ => {
+            panic!("expected [--port PORT] followed by --console or --service-file NEW_PATH (Unix)")
+        }
+    };
     let app = Router::new()
         .nest("/east", routes(east.clone()))
         .nest("/west", routes(west.clone()))
@@ -615,7 +641,10 @@ async fn main() {
                 res
             },
         ));
-    if std::env::args().nth(1).as_deref() == Some("--console") {
+    if requested.is_some() {
+        eprintln!("Listening on http://127.0.0.1:{port}");
+    }
+    if console {
         std::thread::spawn(move || {
             for line in std::io::stdin().lines().map_while(Result::ok) {
                 match operate(&line, &east, &west) {

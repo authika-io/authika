@@ -118,8 +118,21 @@ an empty 404 for new requests. West stays available. A request already
 admitted may finish. Disabling a realm clears outstanding grants under
 the issuer lock. Use `enable east realm` to restore availability. This
 does not restore grants or enable independently disabled principals.
-The synthetic issuer advertises only the openid scope. Issuer and
-endpoint URLs use the fixed loopback origin regardless of host headers.
+By default the issuer advertises only the openid scope. The optional
+machine clients add their own grant, scope and introspection metadata.
+
+Use `target/debug/examples/oidc --port 0 --console` to let the OS choose
+a free loopback port. The origin appears on standard error. You can also
+specify a port before `--console` or `--service-file`. Port 9000 is reserved
+for the callback. Without `--port`, existing SDK tests still use 8081.
+Discovery URLs, authorization response issuer and signed ID token issuer
+all use the actual listener address. No Host or forwarding header can
+select an origin. Keep the listener local and never proxy it.
+
+Run `python3 -B tests/oidc_discovery.py target/debug/examples/oidc` with
+the same PyJWT environment. It starts and stops its own issuer on an
+OS-assigned port, verifies signed tokens for both realms, and exercises
+spoofed headers, invalid paths and realm disablement.
 
 Run `cargo test --locked --example oidc` to check invalid realm paths,
 concurrent requests, foreign host headers and revocation on disablement.
@@ -191,3 +204,25 @@ Run `python3 -B tests/oidc_signing.py target/debug/examples/oidc` with
 the local port free. The suite also checks the disabled realm and
 credential redaction. See [request limits](m1-limits.md) and the separate
 [administration example](m1-admin.md).
+
+## PostgreSQL code exchange exercise (#92)
+
+The [disposable grant table](../examples/authentication/grants.sql) exercises
+the single-use contract across independent database connections. The
+protocol adapter must first reject duplicate inputs and require canonical
+unpadded base64url. Pass the decoded 32 bytes and exact S256 method to
+`S256::parse`. The repository checks the active session, user, client,
+realm and registered callback before issuing a random one-time code.
+Only the digest, challenge, binding, time and use flag enter storage.
+Never log the code, nonce, verifier or bearer credentials.
+
+A row lock serializes redemption. An invalid or missing proof consumes
+the grant. A second redemption revokes the associated session. The
+database clock sets the exclusive 60-second deadline. Check the session
+again before issuing tokens. The caller must implement timely cleanup
+and protect the transaction context from browser modification.
+
+Run the realm persistence workflow for the concurrent PostgreSQL test.
+The core suite checks the published RFC 7636 vector. The loopback HTTP
+issuer continues to use oxide-auth and its in-memory store. A production
+adapter joining the HTTP and database paths requires separate review.

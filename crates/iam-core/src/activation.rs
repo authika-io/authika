@@ -24,7 +24,19 @@ pub(crate) struct Challenge {
     expires: Instant,
 }
 impl Challenge {
-    fn digest(bytes: &[u8]) -> Result<Output, Denied> {
+    pub(crate) fn storage(&self) -> &[u8] {
+        self.digest.as_bytes()
+    }
+
+    // The persistent adapter enforces the deadline under the database lock.
+    pub(crate) fn check_stored(stored: &[u8], proof: &[u8]) -> Result<(), Denied> {
+        let expected = Output::new(stored).map_err(|_| Denied)?;
+        (Self::digest(proof)? == expected)
+            .then_some(())
+            .ok_or(Denied)
+    }
+
+    pub(crate) fn digest(bytes: &[u8]) -> Result<Output, Denied> {
         if bytes.len() != 32 {
             return Err(Denied);
         }
