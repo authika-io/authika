@@ -35,6 +35,10 @@ for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
 
+For M2, try the [offline provider callbacks](docs/m2-oidc-broker.md),
+[first broker login](docs/m2-broker.md) and [signed audit webhooks](docs/m2-webhooks.md).
+These exercises use synthetic identities and in-process delivery.
+
 ## Standalone SDKs
 
 Choose the repository for your application. Each SDK includes its own setup instructions.

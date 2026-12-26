@@ -26,3 +26,11 @@ test = true
 [[example]]
 name = "admin"
 test = true
+
+[[example]]
+name = "broker"
+test = true
+
+[[example]]
+name = "webhooks"
+test = true
