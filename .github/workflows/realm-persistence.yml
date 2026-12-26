@@ -48,3 +48,5 @@ jobs:
           cargo test --locked -p iam-core postgres::consistency::mismatched_identity_matrix -- --ignored --exact
           cargo test --locked -p iam-core postgres::attempts::tests::cross_node_failures -- --ignored --exact
           cargo test --locked -p iam-core postgres::confidential::tests::rotation_and_audit -- --ignored --exact
+          cargo test --locked -p iam-core postgres::accounts::tests::durable_account_lifecycle -- --ignored --exact
+          cargo test --locked -p iam-core postgres::grants::tests::concurrent_exchange -- --ignored --exact

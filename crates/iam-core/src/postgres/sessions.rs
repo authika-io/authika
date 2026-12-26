@@ -11,7 +11,7 @@ pub struct SessionTarget<'a> {
 }
 
 impl<'a> SessionTarget<'a> {
-    fn validate(self, scope: RealmScope) -> Result<&'a str, RepositoryError> {
+    pub(super) fn validate(self, scope: RealmScope) -> Result<&'a str, RepositoryError> {
         if self.realm != scope.0 {
             return Err(RepositoryError::Unavailable);
         }

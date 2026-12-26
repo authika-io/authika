@@ -1,9 +1,11 @@
 //! Internal persistence adapter. The caller must enforce authorization.
+pub mod accounts;
 pub mod attempts;
 pub mod clients;
 pub mod confidential;
 #[cfg(test)]
 mod consistency;
+pub mod grants;
 pub mod pool;
 pub mod sessions;
 pub mod users;

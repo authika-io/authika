@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 const CURRENT: (u32, u32) = (32768, 3);
 const PREVIOUS: (u32, u32) = (19456, 2);
+const STORED_PRIOR: usize = 3;
 
 // No Debug, Display, serialization or public accessors for verifier material.
 struct Verifier(String);
@@ -33,8 +34,8 @@ impl Verifier {
     }
 
     // Only accept known profiles before allocating memory for verification.
-    fn check(&self, input: &str) -> Result<Option<(u32, u32)>, Denied> {
-        if self.0.len() > 256 || input.is_empty() || input.len() > LIMIT * 4 {
+    fn parse(&self) -> Result<(PasswordHash<'_>, (u32, u32)), Denied> {
+        if self.0.len() > 256 {
             return Err(Denied);
         }
         let parsed = PasswordHash::new(&self.0).map_err(|_| Denied)?;
@@ -44,9 +45,9 @@ impl Verifier {
         );
         if parsed.algorithm.as_str() != "argon2id"
             || parsed.version != Some(19)
-            || parsed.params.iter().count() != 3
-            || parsed.params.get_decimal("p") != Some(1)
             || !matches!(cost, CURRENT | PREVIOUS)
+            || parsed.params.as_str() != format!("m={},t={},p=1", cost.0, cost.1)
+            || parsed.to_string() != self.0
             || parsed.hash.ok_or(Denied)?.len() != 32
             || parsed
                 .salt
@@ -58,6 +59,14 @@ impl Verifier {
         {
             return Err(Denied);
         }
+        Ok((parsed, cost))
+    }
+
+    fn check(&self, input: &str) -> Result<Option<(u32, u32)>, Denied> {
+        if input.is_empty() || input.len() > LIMIT * 4 {
+            return Err(Denied);
+        }
+        let (parsed, cost) = self.parse()?;
         match Argon2::default().verify_password(input.as_bytes(), &parsed) {
             Ok(()) => Ok(Some(cost)),
             Err(Error::Password) => Ok(None),
@@ -74,6 +83,59 @@ pub struct Credential {
 }
 
 impl Credential {
+    // The durable schema tracks exactly three prior verifiers. A rehash
+    // leaves the replacement revision unchanged. Reject truncated histories.
+    fn stored_count(revision: u64) -> usize {
+        1 + revision.min(STORED_PRIOR as u64) as usize
+    }
+
+    /// Load only from an authorized account row. References are local to
+    /// this history, so a reload may allocate fresh IDs without changing order.
+    pub(crate) fn from_storage(
+        account: Account,
+        revision: u64,
+        minimum: usize,
+        hashes: Vec<String>,
+    ) -> Result<Self, Denied> {
+        PasswordPolicy::new(account.realm, minimum).map_err(|_| Denied)?;
+        if hashes.len() != Self::stored_count(revision) {
+            return Err(Denied);
+        }
+        let ids: Vec<_> = hashes.iter().map(|_| Uuid::new_v4()).collect();
+        let history = History::load(account, revision, STORED_PRIOR, &ids)?;
+        let mut records = HashMap::new();
+        for (id, hash) in ids.into_iter().zip(hashes) {
+            let verifier = Verifier(hash);
+            verifier.parse()?;
+            if records.values().any(|v: &Verifier| v.0 == verifier.0) {
+                return Err(Denied);
+            }
+            records.insert(id, verifier);
+        }
+        Ok(Self {
+            account,
+            history,
+            minimum,
+            records,
+        })
+    }
+
+    /// Sensitive SQL bind values only. Preserve current-first order.
+    pub(crate) fn storage(&self) -> Result<Vec<String>, Denied> {
+        if self.history.entries.len() != Self::stored_count(self.history.revision) {
+            return Err(Denied);
+        }
+        self.history
+            .entries
+            .iter()
+            .map(|id| {
+                let v = self.records.get(id).ok_or(Denied)?;
+                v.parse()?;
+                Ok(v.0.clone())
+            })
+            .collect()
+    }
+
     pub fn enroll(
         account: Account,
         state: RealmState,
@@ -209,5 +271,49 @@ mod tests {
         let invalid = Verifier(c.records[&id].0.replace("m=32768", "m=99999999"));
         assert_eq!(invalid.check(FIRST), Err(Denied));
         assert_eq!(Verifier("invalid".into()).check(FIRST), Err(Denied));
+    }
+
+    #[test]
+    fn stored_history_preserves_order_policy_and_verified_upgrade() {
+        let hashes = vec![
+            Verifier::create(SECOND, PREVIOUS).unwrap().0,
+            Verifier::create(FIRST, CURRENT).unwrap().0,
+        ];
+        let mut restored = Credential::from_storage(A, 1, 21, hashes.clone()).unwrap();
+        assert_eq!(restored.verify(A, Active, FIRST), Err(Denied));
+        assert!(restored.storage().unwrap() == hashes);
+        restored.verify(A, Active, SECOND).unwrap();
+        let upgraded = restored.storage().unwrap();
+        assert!(upgraded[0] != hashes[0] && upgraded[1] == hashes[1]);
+        let mut reloaded = Credential::from_storage(A, 1, 21, upgraded).unwrap();
+        let weak = PasswordPolicy::new(A.realm, 15).unwrap();
+        assert_eq!(
+            reloaded.replace(A, Active, 1, &weak, FIRST, |_| unreachable!()),
+            Err(Denied)
+        );
+        let policy = PasswordPolicy::new(A.realm, 21).unwrap();
+        assert_eq!(
+            reloaded.replace(A, Active, 1, &policy, FIRST, clear),
+            Err(Denied)
+        );
+    }
+
+    #[test]
+    fn storage_rejects_missing_duplicate_and_corrupt_history() {
+        let valid = Verifier::create(FIRST, CURRENT).unwrap().0;
+        for (rev, hashes) in [
+            (0, vec![]),
+            (1, vec![valid.clone()]),
+            (1, vec![valid.clone(), valid.clone()]),
+            (4, vec![valid.clone(); 5]),
+            (1, vec![valid.clone(), "corrupted".into()]),
+            (0, vec![valid.replace("m=32768,t=3", "t=3,m=32768")]),
+            (0, vec![valid.replace("p=1", "p=2")]),
+            (0, vec![valid.replace("argon2id", "argon2i")]),
+        ] {
+            assert!(Credential::from_storage(A, rev, 15, hashes).is_err());
+        }
+        assert!(Credential::from_storage(A, 0, 1, vec![valid]).is_err());
+        assert_eq!(Credential::stored_count(u64::MAX), 4);
     }
 }
