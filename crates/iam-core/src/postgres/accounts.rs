@@ -504,7 +504,35 @@ mod tests {
         );
         assert_ne!(x.is_ok(), y.is_ok());
         assert!(a.activate(subject, address, &valid).await.is_err());
+        // Observe persistence from an independent connection. Never print
+        // verifier strings in assertion failures or SQL diagnostics.
+        let legacy = Credential::legacy_fixture(FIRST);
+        sqlx::query("UPDATE demo_accounts SET hashes[1]=$3 WHERE realm_id=$1 AND user_id=$2")
+            .bind(realm)
+            .bind(subject.user)
+            .bind(&legacy)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let stored = || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT hashes[1] FROM demo_accounts WHERE realm_id=$1 AND user_id=$2 AND revision=0",
+            )
+            .bind(realm)
+            .bind(subject.user)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        };
+        let rejected = b.verify_password(subject, SECOND.into()).await.unwrap_err();
+        assert_eq!(format!("{rejected:?}"), "Denied");
+        assert!(stored().await == legacy);
         assert_eq!(b.verify_password(subject, FIRST.into()).await, Ok(0));
+        let upgraded = stored().await;
+        assert!(upgraded.starts_with("$argon2id$v=19$m=32768,t=3,p=1$"));
+        assert!(upgraded != legacy && !upgraded.contains(FIRST));
+        assert_eq!(a.verify_password(subject, FIRST.into()).await, Ok(0));
+        assert!(stored().await == upgraded);
         assert_eq!(
             a.verify_password(
                 RealmUser {

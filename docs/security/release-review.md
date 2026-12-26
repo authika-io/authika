@@ -31,6 +31,16 @@ Elapsed seconds cover the successful retry and verification only. The drill
 uses two databases in one cluster. Production recovery objectives, encryption,
 point-in-time recovery and regional failover need separate evidence.
 
+## Credential storage review (#10, #77)
+
+**Pending human security review before live use.** The synthetic
+[registration and recovery tests](../accounts.md) provide implementation
+evidence only. Review Argon2id profiles, verifier history retention and
+redaction, worker limits, database privileges, backups and the race between
+reset and sign-in. Record the reviewed commit, reviewer, findings and
+retest evidence before connecting a live credential writer. Closing the
+demo milestone does not authorize that connection.
+
 ## Remediation and approval
 
 Keep vulnerability details private. Track finding ID, severity, affected builds,
