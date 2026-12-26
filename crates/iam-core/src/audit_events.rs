@@ -4,6 +4,13 @@ use crate::{analytics, organization::RealmUser};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+pub mod export;
+pub mod integrity;
+pub mod retention;
+pub mod siem;
+#[cfg(test)]
+mod testing;
+
 const DAY: u64 = 86400;
 const CAPACITY: usize = 4096;
 
@@ -171,7 +178,12 @@ pub struct Journal {
     writer: RealmUser,
     reader: RealmUser,
     instance: Uuid,
+    custodian: Option<RealmUser>,
     retention: u64,
+    /// Oldest second that has never expired. Never moves back.
+    floor: u64,
+    holds: BTreeMap<Uuid, retention::Hold>,
+    revision: u64,
     observed: u64,
     sequence: u64,
     entries: BTreeMap<u64, EventV1>,
@@ -184,7 +196,7 @@ impl Journal {
             || writer.user.is_nil()
             || reader.user.is_nil()
             || writer == reader
-            || !(1..=90).contains(&days)
+            || !(1..=retention::MAX_DAYS).contains(&days)
         {
             return Err(Error::Invalid);
         }
@@ -192,7 +204,11 @@ impl Journal {
             writer,
             reader,
             instance: Uuid::new_v4(),
+            custodian: None,
             retention: u64::from(days) * DAY,
+            floor: 0,
+            holds: BTreeMap::new(),
+            revision: 0,
             observed: 0,
             sequence: 0,
             entries: BTreeMap::new(),
@@ -205,8 +221,10 @@ impl Journal {
             return Err(Error::Invalid);
         }
         self.observed = now;
+        self.floor = self.floor.max((now + 1).saturating_sub(self.retention));
+        let (floor, holds) = (self.floor, &self.holds);
         self.entries
-            .retain(|_, event| now - event.at < self.retention);
+            .retain(|_, event| event.at >= floor || holds.values().any(|h| h.covers(event)));
         Ok(())
     }
 
@@ -222,7 +240,7 @@ impl Journal {
             return Err(Error::Denied);
         }
         self.advance(now)?;
-        if !event.valid() || event.at > now || now - event.at >= self.retention {
+        if !event.valid() || event.at > now || event.at < self.floor {
             return Err(Error::Invalid);
         }
         if let Some(old) = self.entries.values().find(|row| row.id == event.id) {
@@ -270,7 +288,7 @@ impl Journal {
                 std::ops::Bound::Excluded(after),
                 std::ops::Bound::Included(through),
             ))
-            .filter(|(_, event)| filter.matches(**event));
+            .filter(|(_, event)| event.at >= self.floor && filter.matches(**event));
         let mut events = Vec::with_capacity(limit);
         let mut last = after;
         for (&position, &row) in rows.by_ref().take(limit) {
