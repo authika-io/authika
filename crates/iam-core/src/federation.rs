@@ -3,6 +3,7 @@ use crate::realm::RealmSlug;
 
 pub mod active_directory;
 pub mod ldap;
+pub mod saml;
 pub mod scim;
 
 /// A lowercase ASCII name with at least two labels. Never an IP address.
