@@ -9,9 +9,9 @@ pub mod integrity;
 pub mod retention;
 pub mod siem;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
-const DAY: u64 = 86400;
+pub(crate) const DAY: u64 = 86400;
 const CAPACITY: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum Outcome {
     Failure,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Create,
     Update,
@@ -30,7 +30,7 @@ pub enum Action {
     Revoke,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Resource {
     Realm,
     User,
@@ -70,7 +70,7 @@ pub struct EventV1 {
 
 impl EventV1 {
     pub const SCHEMA_VERSION: u8 = 1;
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let local = |actor: RealmUser| {
             actor.realm == self.realm && !actor.user.is_nil() && actor.user != self.id
         };
@@ -103,6 +103,25 @@ impl EventV1 {
             kind: match self.outcome {
                 Outcome::Success => analytics::EventKind::LoginSucceeded,
                 Outcome::Failure => analytics::EventKind::LoginFailed,
+            },
+        })
+    }
+
+    /// Administrative analytics receive the operation without its participants.
+    pub fn administrative_projection(
+        &self,
+    ) -> Option<analytics::Event<analytics::activity::Administrative>> {
+        let Details::Administrator { target, action, .. } = self.details else {
+            return None;
+        };
+        self.valid().then(|| analytics::Event {
+            realm: self.realm,
+            id: self.id,
+            day: (self.at / DAY) as u32,
+            kind: analytics::activity::Administrative {
+                action,
+                resource: target.kind,
+                succeeded: self.outcome == Outcome::Success,
             },
         })
     }
