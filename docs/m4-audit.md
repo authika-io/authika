@@ -12,8 +12,8 @@ write events nor run ordinary searches. Without one, the policy is fixed.
 - Choose 1 to 90 days. The deadline is exclusive. Shortening the period erases
   newly expired records before the call returns. Lengthening it never makes an
   expired record visible again.
-- A hold preserves a time range, optionally for one actor or target. It cannot
-  recover records that expired earlier. Overlapping holds are independent.
+- A hold preserves a time range, optionally for one actor, agent or target. It
+  cannot recover records that expired earlier. Overlapping holds are independent.
 - Held records leave ordinary search and export once they expire. Only the
   custodian can read them, by hold ID.
 - Every change names the current policy revision. A stale one conflicts.
@@ -47,7 +47,8 @@ and digest. It refuses a range that reaches into erased history, because the
 result would be silently incomplete. Completeness means every event accepted up
 to `through`. Events refused at capacity or not yet delivered are absent.
 
-Exports contain pseudonymous actor and target IDs. They contain no credentials,
+Agent events name the accountable person as the actor and add the agent, audience
+and phase. Exports contain pseudonymous actor, agent and target IDs. They contain no credentials,
 addresses or free text. On Unix, `store` writes a new 0600 file and requires a
 directory closed to other users. It does not encrypt. Keep the manifest apart
 from the file and check both with `load`. The digest detects damage and is not a
@@ -56,8 +57,9 @@ signature. Record each export attempt as an administrative event.
 ## SIEM forwarding (#232)
 
 `Forwarder` queues schema `authika.audit.siem/1`, which omits every actor,
-subject and target ID. Each record carries its realm, event ID, time, class and
-outcome, plus the action and target kind for administrative events.
+agent, subject, audience and target ID. Each record carries its realm, event ID, time, class and
+outcome, plus the action and target kind for administrative and agent events.
+Agent events also carry their phase.
 
 Delivery is at least once and in order, in batches of up to 100. The receiver
 must deduplicate on the event ID. Retries wait from 1 second up to 5 minutes and

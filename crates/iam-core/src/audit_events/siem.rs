@@ -13,7 +13,7 @@ const MAX_WAIT: u64 = 300;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Record {
     pub id: Uuid,
-    /// JSON without actor, subject or target identifiers.
+    /// JSON without actor, agent, subject, audience or target identifiers.
     pub body: String,
 }
 
@@ -27,24 +27,30 @@ pub enum Ack {
 }
 
 fn redact(event: &EventV1) -> Record {
-    let administrative = match event.details {
-        Details::Login { .. } => String::new(),
-        Details::Administrator { action, target, .. } => format!(
-            ",\"action\":\"{}\",\"target_kind\":\"{}\"",
-            export::action(action),
-            export::resource(target.kind)
+    let (class, extra) = match event.details {
+        Details::Login { .. } => ("authentication", String::new()),
+        Details::Administrator { action, target, .. } => (
+            "administration",
+            format!(
+                ",\"action\":\"{}\",\"target_kind\":\"{}\"",
+                export::action(action),
+                export::resource(target.kind)
+            ),
         ),
-    };
-    let class = if administrative.is_empty() {
-        "authentication"
-    } else {
-        "administration"
+        Details::Agent(activity) => (
+            "agent",
+            format!(
+                ",\"action\":\"{}\",\"target_kind\":\"resource\",\"phase\":\"{}\"",
+                export::agent_action(activity.permission.action),
+                export::phase(activity.phase)
+            ),
+        ),
     };
     Record {
         id: event.id,
         body: format!(
             "{{\"schema\":\"authika.audit.siem/{VERSION}\",\"realm\":\"{}\",\"id\":\"{}\",\
-             \"at\":{},\"class\":\"{class}\",\"outcome\":\"{}\"{administrative}}}",
+             \"at\":{},\"class\":\"{class}\",\"outcome\":\"{}\"{extra}}}",
             event.realm,
             event.id,
             event.at,
@@ -197,6 +203,7 @@ mod tests {
         let mut f = forwarder();
         f.enqueue(Some(WRITER), admin(1, DAY)).unwrap();
         f.enqueue(Some(WRITER), login(2, DAY)).unwrap();
+        f.enqueue(Some(WRITER), agent(3, DAY)).unwrap();
         let mut bodies = Vec::new();
         f.flush(Some(WORKER), DAY, |batch| {
             bodies.extend(batch.iter().map(|r| r.body.clone()));
@@ -211,8 +218,19 @@ mod tests {
              \"class\":\"administration\",\"outcome\":\"success\",\
              \"action\":\"disable\",\"target_kind\":\"user\"}"
         );
+        assert!(bodies[2].ends_with(
+            "\"class\":\"agent\",\"outcome\":\"success\",\
+             \"action\":\"write\",\"target_kind\":\"resource\",\"phase\":\"executed\"}"
+        ));
         for body in bodies {
-            for hidden in [ACTOR.user, TARGET, WRITER.user, WORKER.user] {
+            for hidden in [
+                ACTOR.user,
+                TARGET,
+                WRITER.user,
+                WORKER.user,
+                AGENT,
+                AUDIENCE,
+            ] {
                 assert!(!body.contains(&hidden.to_string()));
             }
         }

@@ -1,6 +1,13 @@
 //! Bounded single-writer audit rehearsal. All timestamps are trusted Unix seconds.
 //! The application resolves current principals, event IDs and resource ownership.
-use crate::{agents::activity::Activity, analytics, organization::RealmUser};
+use crate::{
+    agents::{
+        activity::{Activity, Phase},
+        authorization,
+    },
+    analytics,
+    organization::RealmUser,
+};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
