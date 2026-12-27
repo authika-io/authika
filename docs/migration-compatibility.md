@@ -92,8 +92,9 @@ and retain the checkpoint ledger for review. Keep source accounts intact.
 For JIT, redirect to an allowlisted legacy issuer via code and S256. Bind state,
 nonce, tenant and client to a short-lived single-use transaction. Verify signature,
 issuer, audience, freshness and required assurance before atomically claiming
-the mapped subject. Never link by email or accept a forwarded password. The unreviewed
-[password check exercise](migration-first-login.md) departs from that last rule. Reject
+the mapped subject. Never link by email or accept a forwarded password. The
+maintainer chose one exception, the [password check](migration-first-login.md)
+against a pinned legacy service. It still needs security review. Reject
 conflicts, disabled accounts, stale mappings and weaker MFA. Require fresh
 enrollment before disabling the legacy link. Rollback restores routing only
 after confirming the source still enforces equivalent assurance.
