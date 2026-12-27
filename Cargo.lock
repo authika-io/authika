@@ -1535,6 +1535,13 @@ name = "iam-core"
 version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "httparse",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "tokio",

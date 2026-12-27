@@ -1,7 +1,8 @@
 # Read-only user discovery (#181 and #199)
 
 These Python 3.11+ adapters rehearse pagination and mapping offline. They
-have no HTTP client, token acquisition or destination writes. No upstream
+have no token acquisition or destination writes. The separate
+[connector](migration-connector.md) adds HTTP reads. No upstream
 version is certified. Never put credentials or identity exports in fixtures.
 
 From the repository root, run this Bash example with a synthetic legacy page.

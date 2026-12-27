@@ -1,7 +1,15 @@
 //! Per-realm, in-memory projection of trusted outbox events.
 //! Days are UTC days since the Unix epoch. Only the consumer supplies today.
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::Hash,
+};
 use uuid::Uuid;
+
+pub mod activity;
+pub mod alerts;
+pub mod dashboard;
+pub mod risk;
 
 const WINDOW_DAYS: u32 = 30;
 const DAILY_LIMIT: usize = 4096;
@@ -14,11 +22,11 @@ pub enum EventKind {
 }
 
 /// Project only the immutable event envelope. Never use a subject ID for id.
-pub struct Event {
+pub struct Event<K = EventKind> {
     pub realm: Uuid,
     pub id: Uuid,
     pub day: u32,
-    pub kind: EventKind,
+    pub kind: K,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,19 +45,27 @@ pub enum Delivery {
     Duplicate,
 }
 
-#[derive(Default)]
-struct Daily {
-    seen: HashMap<Uuid, EventKind>,
-    counts: HashMap<EventKind, usize>,
+struct Daily<K> {
+    seen: HashMap<Uuid, K>,
+    counts: HashMap<K, usize>,
 }
 
-pub struct Counters {
+impl<K> Default for Daily<K> {
+    fn default() -> Self {
+        Self {
+            seen: HashMap::new(),
+            counts: HashMap::new(),
+        }
+    }
+}
+
+pub struct Counters<K = EventKind> {
     realm: Uuid,
     today: u32,
-    days: BTreeMap<u32, Daily>,
+    days: BTreeMap<u32, Daily<K>>,
 }
 
-impl Counters {
+impl<K: Copy + Eq + Hash> Counters<K> {
     pub fn new(realm: Uuid, today: u32) -> Result<Self, Rejection> {
         if realm.is_nil() {
             return Err(Rejection::InvalidRealm);
@@ -83,7 +99,7 @@ impl Counters {
         Ok(())
     }
 
-    pub fn record(&mut self, today: u32, event: Event) -> Result<Delivery, Rejection> {
+    pub fn record(&mut self, today: u32, event: Event<K>) -> Result<Delivery, Rejection> {
         self.advance(today)?;
         self.check(event.realm, event.day)?;
         if event.id.is_nil() {
@@ -114,7 +130,7 @@ impl Counters {
         today: u32,
         realm: Uuid,
         day: u32,
-        kind: EventKind,
+        kind: K,
     ) -> Result<usize, Rejection> {
         self.advance(today)?;
         self.check(realm, day)?;

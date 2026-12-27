@@ -21,7 +21,7 @@ pub enum SettingsError {
 }
 
 impl Settings {
-    fn validate(self, realm: Uuid) -> Result<(), SettingsError> {
+    pub(super) fn validate(self, realm: Uuid) -> Result<(), SettingsError> {
         PasswordPolicy::new(realm, self.password_minimum).map_err(|_| SettingsError::Invalid)?;
         SessionPolicy::new(realm, self.idle, self.absolute).map_err(|_| SettingsError::Invalid)?;
         // Persistable whole seconds with a signed 32-bit upper bound.

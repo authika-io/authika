@@ -53,7 +53,8 @@ Revocation removes either pending or active membership. Membership grants no
 realm roles. Restart discards all state.
 
 Run `cargo test --locked -p iam-core organization::tests` to exercise replay
-and actor isolation. Before exposing this through an API, review authorization,
+and actor isolation. A [PostgreSQL adapter](m4-organizations.md) adds durable
+invitations, membership and organization roles. Before exposing this through an API, review authorization,
 persistent uniqueness and atomic transitions across replicas.
 
 ## RFC C counter exercise

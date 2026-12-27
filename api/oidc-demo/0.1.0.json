@@ -1,0 +1,833 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Authika synthetic OIDC issuer",
+    "version": "0.1.0",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "description": "Synthetic loopback contract. Pre-alpha, not a stable production API. The issuer, client and signing keys of each realm are independent."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8081"
+    }
+  ],
+  "paths": {
+    "/{realm}/.well-known/openid-configuration": {
+      "get": {
+        "operationId": "discover",
+        "summary": "Read issuer metadata",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/keys": {
+      "get": {
+        "operationId": "keys",
+        "summary": "Read public signing keys",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One key, two during rollover, none after emergency revocation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeySet"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/authorize": {
+      "get": {
+        "operationId": "authorize",
+        "summary": "Start a code flow with PKCE",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "response_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "code"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openid"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "S256"
+              ]
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the registered callback with code, state and iss"
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "x-authika-error": "invalid"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/token": {
+      "post": {
+        "operationId": "token",
+        "summary": "Exchange a code, rotate a refresh token or issue a service token",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "basic": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Issued tokens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "x-authika-error": "invalid"
+          },
+          "401": {
+            "description": "Missing, foreign, expired or revoked credential",
+            "x-authika-error": "unauthorized"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          },
+          "503": {
+            "description": "Service token budget exhausted or realm disabled",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/userinfo": {
+      "get": {
+        "operationId": "userinfo",
+        "summary": "Read the subject of a live session",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Subject",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, foreign, expired or revoked credential",
+            "x-authika-error": "unauthorized"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "End the session of a bearer",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session ended"
+          },
+          "303": {
+            "description": "Session ended, redirect to the registered target"
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "x-authika-error": "invalid"
+          },
+          "401": {
+            "description": "Missing, foreign, expired or revoked credential",
+            "x-authika-error": "unauthorized"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/revoke": {
+      "post": {
+        "operationId": "revoke",
+        "summary": "Revoke a grant. Unknown tokens also succeed",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenReference"
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "basic": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty"
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "x-authika-error": "invalid"
+          },
+          "401": {
+            "description": "Missing, foreign, expired or revoked credential",
+            "x-authika-error": "unauthorized"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    },
+    "/{realm}/introspect": {
+      "post": {
+        "operationId": "introspect",
+        "summary": "Inspect an access token as the realm's inspector",
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "east",
+                "west"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenReference"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "x-authika-error": "invalid"
+          },
+          "401": {
+            "description": "Missing, foreign, expired or revoked credential",
+            "x-authika-error": "unauthorized"
+          },
+          "404": {
+            "description": "Realm disabled",
+            "x-authika-error": "not_found"
+          },
+          "429": {
+            "description": "Request budget exhausted",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "basic": {
+        "type": "http",
+        "scheme": "basic"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Metadata": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "revocation_endpoint",
+          "jwks_uri",
+          "userinfo_endpoint",
+          "response_types_supported",
+          "id_token_signing_alg_values_supported",
+          "code_challenge_methods_supported",
+          "grant_types_supported",
+          "scopes_supported",
+          "subject_types_supported",
+          "token_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "introspection_endpoint": {
+            "type": "string"
+          },
+          "jwks_uri": {
+            "type": "string"
+          },
+          "userinfo_endpoint": {
+            "type": "string"
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "introspection_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Key": {
+        "type": "object",
+        "required": [
+          "kty",
+          "alg",
+          "kid",
+          "n",
+          "e"
+        ],
+        "properties": {
+          "kty": {
+            "type": "string",
+            "enum": [
+              "RSA"
+            ]
+          },
+          "alg": {
+            "type": "string",
+            "enum": [
+              "RS256"
+            ]
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "sig"
+            ]
+          },
+          "kid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "n": {
+            "type": "string"
+          },
+          "e": {
+            "type": "string"
+          }
+        }
+      },
+      "KeySet": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            }
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant_type"
+        ],
+        "properties": {
+          "grant_type": {
+            "type": "string",
+            "enum": [
+              "authorization_code",
+              "refresh_token",
+              "client_credentials"
+            ]
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "code_verifier": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128
+          },
+          "refresh_token": {
+            "type": "string"
+          }
+        }
+      },
+      "Tokens": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "refresh_token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "id_token": {
+            "type": "string",
+            "description": "Issued for an initial code exchange only"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "required": [
+          "sub"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "TokenReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "token_type_hint": {
+            "type": "string"
+          }
+        }
+      },
+      "Status": {
+        "type": "object",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
