@@ -25,6 +25,8 @@ pub enum Duty {
     Requests,
     /// Place and release retention holds.
     Holds,
+    /// Execute scheduled expiry under an existing policy.
+    Scheduler,
 }
 
 /// Verified operator in one realm. One person needs separate assignments per duty.
@@ -291,10 +293,57 @@ impl RealmRepository {
         Ok(())
     }
 
+    /// One worker per authorized realm. The caller supplies a trusted,
+    /// current assignment lookup. Recheck it before every batch and retry.
+    /// Dropping or signalling the stop sender drains the current transaction.
+    pub async fn run_retention(
+        &self,
+        scope: RealmScope,
+        limit: u16,
+        period: std::time::Duration,
+        mut assignment: impl FnMut() -> Option<Operator>,
+        mut stop: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), PrivacyError> {
+        use std::time::Duration;
+        use tokio::sync::oneshot::error::TryRecvError;
+        if !(Duration::from_secs(60)..=Duration::from_secs(86400)).contains(&period)
+            || !(1..=1000).contains(&limit)
+        {
+            return Err(PrivacyError::InvalidPolicy);
+        }
+        let mut retries = 0;
+        while matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
+            let operator = assignment().ok_or(PrivacyError::Denied)?;
+            authorize(scope, operator, Duty::Scheduler)?;
+            let delay = match self.enforce_retention(scope, limit).await {
+                Ok(removed) => {
+                    retries = 0;
+                    // Drain a backlog without a tight loop or accumulating missed ticks.
+                    if removed.accounts >= u64::from(limit) || removed.sessions >= u64::from(limit)
+                    {
+                        Duration::from_secs(1)
+                    } else {
+                        period
+                    }
+                }
+                Err(PrivacyError::Internal) if retries < 3 => {
+                    retries += 1;
+                    Duration::from_secs(1 << (retries - 1))
+                }
+                Err(error) => return Err(error),
+            };
+            tokio::select! {
+                _ = &mut stop => break,
+                _ = tokio::time::sleep(delay) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Scheduler entry point. Each call is one transaction over at most `limit`
     /// accounts per step, so a failed run changes nothing and can be repeated.
     /// Competing workers skip each other's locked accounts.
-    pub async fn enforce_retention(
+    async fn enforce_retention(
         &self,
         scope: RealmScope,
         limit: u16,
@@ -519,6 +568,98 @@ mod tests {
 
     const DUE: &str = "UPDATE privacy_erasures SET requested_at=now()-interval '2 days',
         due_at=now()-interval '1 second' WHERE realm_id=$1 AND user_id=$2";
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn scheduler_rechecks_duty_on_retry_and_stops_cleanly() {
+        use std::time::Duration;
+        let f = fixture().await;
+        let period = Duration::from_secs(60);
+        let scheduler = Operator {
+            duty: Duty::Scheduler,
+            ..f.requests
+        };
+        let (stop, rx) = tokio::sync::oneshot::channel();
+        stop.send(()).unwrap();
+        assert_eq!(
+            f.repo
+                .run_retention(f.scope, 10, period, || panic!(), rx)
+                .await,
+            Ok(())
+        );
+        for assignment in [
+            None,
+            Some(f.requests),
+            Some(f.holds),
+            Some(Operator {
+                realm: f.other.0,
+                ..scheduler
+            }),
+        ] {
+            let (_stop, rx) = tokio::sync::oneshot::channel();
+            assert_eq!(
+                f.repo
+                    .run_retention(f.scope, 10, period, || assignment, rx)
+                    .await,
+                Err(PrivacyError::Denied)
+            );
+        }
+        let (_stop, rx) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            f.repo
+                .run_retention(f.scope, 10, period, || Some(scheduler), rx)
+                .await,
+            Err(PrivacyError::InvalidPolicy)
+        );
+        assert_eq!(
+            f.repo.set_retention(f.scope, scheduler, 30, 1).await,
+            Err(PrivacyError::Denied)
+        );
+        f.repo
+            .set_retention(f.scope, f.requests, 30, 1)
+            .await
+            .unwrap();
+        f.repo.disable_user(f.scope, f.person()).await.unwrap();
+        f.repo
+            .request_erasure(f.scope, f.requests, f.person())
+            .await
+            .unwrap();
+        f.sql(DUE).await;
+
+        f.second.pool.close().await;
+        let (_stop, rx) = tokio::sync::oneshot::channel();
+        let mut attempts = 0;
+        let revoked = || {
+            attempts += 1;
+            (attempts == 1).then_some(scheduler)
+        };
+        assert_eq!(
+            f.second
+                .run_retention(f.scope, 1, period, revoked, rx)
+                .await,
+            Err(PrivacyError::Denied)
+        );
+        assert_eq!(attempts, 2);
+        assert_eq!(f.count(f.scope).await, (1, 1));
+
+        let (stop, rx) = tokio::sync::oneshot::channel();
+        let observe = async {
+            while f.count(f.scope).await != (0, 0) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.send(()).unwrap();
+        };
+        let run = f
+            .repo
+            .run_retention(f.scope, 1, period, || Some(scheduler), rx);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (result, ()) = tokio::join!(run, observe);
+            result.unwrap();
+        })
+        .await
+        .unwrap();
+        assert_eq!(f.count(f.other).await, (1, 1));
+    }
 
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
