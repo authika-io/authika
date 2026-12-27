@@ -60,11 +60,19 @@ fn subject(scope: RealmScope, user: RealmUser) -> Result<Uuid, PrivacyError> {
 
 /// New tables that reference a user or session must be added to the export,
 /// the erasure and docs/privacy.md before this check passes again.
-async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<(), PrivacyError> {
-    let unknown: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_constraint
-         WHERE contype='f' AND confrelid IN ('users'::regclass,'auth_sessions'::regclass)
-         AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass))",
+async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<bool, PrivacyError> {
+    // Limit each supported relationship to its expected parent. Do not silently
+    // skip cascading children of a demo account or of an erasure request.
+    let (accounts, unknown): (bool, bool) = sqlx::query_as(
+        "WITH demo AS (SELECT to_regclass('public.demo_accounts') AS id)
+         SELECT id IS NOT NULL, EXISTS (
+           SELECT 1 FROM pg_constraint WHERE contype='f' AND (
+             (confrelid='users'::regclass
+              AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass)
+              AND conrelid IS DISTINCT FROM demo.id)
+             OR confrelid IN ('auth_sessions'::regclass,'privacy_erasures'::regclass,demo.id)
+           )
+         ) FROM demo",
     )
     .fetch_one(&mut **tx)
     .await
@@ -72,7 +80,7 @@ async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<(), Priva
     if unknown {
         return Err(PrivacyError::UnknownData);
     }
-    Ok(())
+    Ok(accounts)
 }
 
 /// Callers hold row locks on these users, so a competing hold is either visible
@@ -81,7 +89,16 @@ async fn erase(
     tx: &mut Transaction<'_, Postgres>,
     scope: RealmScope,
     users: &[Uuid],
+    accounts_present: bool,
 ) -> Result<Removed, PrivacyError> {
+    if accounts_present {
+        sqlx::query("DELETE FROM public.demo_accounts WHERE realm_id=$1 AND user_id=ANY($2)")
+            .bind(scope.0)
+            .bind(users)
+            .execute(&mut **tx)
+            .await
+            .map_err(internal)?;
+    }
     let sessions = sqlx::query("DELETE FROM auth_sessions WHERE realm_id=$1 AND user_id=ANY($2)")
         .bind(scope.0)
         .bind(users)
@@ -140,8 +157,8 @@ impl RealmRepository {
         Ok(())
     }
 
-    /// One JSON document from a single snapshot. Whole rows keep new columns
-    /// included. Deliver it only to the verified subject and never log it.
+    /// One snapshot with explicitly allowed fields. Deliver it only to the
+    /// verified subject and never log it.
     pub async fn export_user(
         &self,
         scope: RealmScope,
@@ -151,12 +168,34 @@ impl RealmRepository {
         authorize(scope, operator, Duty::Requests)?;
         let user = subject(scope, user)?;
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        known_data_only(&mut tx).await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let profile: Option<String> = if known_data_only(&mut tx).await? {
+            sqlx::query_scalar(
+                "SELECT jsonb_build_object('destination',destination,'verified',verified,
+                    'revision',revision,'minimum',minimum,'issued_at',issued_at)::text
+                 FROM public.demo_accounts WHERE realm_id=$1 AND user_id=$2",
+            )
+            .bind(scope.0)
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(internal)?
+        } else {
+            None
+        };
         let document: Option<String> = sqlx::query_scalar(
             "SELECT jsonb_build_object(
                 'format', 1,
-                'account', to_jsonb(u),
-                'sessions', coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.issued_at, s.session_id)
+                'account', jsonb_build_object('realm_id',u.realm_id,'id',u.id,'login',u.login,'state',u.state),
+                'profile', $3::text::jsonb,
+                'sessions', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'realm_id',s.realm_id,'session_id',s.session_id,'user_id',s.user_id,
+                    'client_id',s.client_id,'issued_at',s.issued_at,'last_activity',s.last_activity,
+                    'idle_seconds',s.idle_seconds,'expires_at',s.expires_at,'revoked',s.revoked,
+                    'version',s.version) ORDER BY s.issued_at, s.session_id)
                     FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id), '[]'),
                 'erasure', (SELECT jsonb_build_object('requested_at', e.requested_at, 'due_at', e.due_at)
                     FROM privacy_erasures e WHERE e.realm_id=u.realm_id AND e.user_id=u.id)
@@ -164,6 +203,7 @@ impl RealmRepository {
         )
         .bind(scope.0)
         .bind(user)
+        .bind(profile)
         .fetch_optional(&mut *tx)
         .await
         .map_err(internal)?;
@@ -352,7 +392,7 @@ impl RealmRepository {
             return Err(PrivacyError::InvalidPolicy);
         }
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        known_data_only(&mut tx).await?;
+        let accounts_present = known_data_only(&mut tx).await?;
         let days: Option<i32> =
             sqlx::query_scalar("SELECT session_days FROM privacy_policies WHERE realm_id=$1")
                 .bind(scope.0)
@@ -411,7 +451,7 @@ impl RealmRepository {
         .fetch_all(&mut *tx)
         .await
         .map_err(internal)?;
-        let erased = erase(&mut tx, scope, &free).await?;
+        let erased = erase(&mut tx, scope, &free, accounts_present).await?;
         tx.commit().await.map_err(internal)?;
         Ok(Removed {
             sessions: sessions + erased.sessions,
@@ -446,7 +486,7 @@ impl RealmRepository {
         authorize(scope, operator, Duty::Requests)?;
         let user = subject(scope, user)?;
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        known_data_only(&mut tx).await?;
+        let accounts_present = known_data_only(&mut tx).await?;
         sqlx::query("SELECT 1 FROM users WHERE realm_id=$1 AND id=$2 FOR UPDATE")
             .bind(scope.0)
             .bind(user)
@@ -465,7 +505,7 @@ impl RealmRepository {
         if held {
             return Err(PrivacyError::Held);
         }
-        let removed = erase(&mut tx, scope, &[user]).await?;
+        let removed = erase(&mut tx, scope, &[user], accounts_present).await?;
         tx.commit().await.map_err(internal)?;
         Ok(removed.accounts == 1)
     }
@@ -502,6 +542,17 @@ mod tests {
                 .unwrap();
         }
 
+        async fn has_profile(&self, scope: RealmScope) -> bool {
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM public.demo_accounts WHERE realm_id=$1 AND user_id=$2)",
+            )
+            .bind(scope.0)
+            .bind(self.user)
+            .fetch_one(&self.repo.pool)
+            .await
+            .unwrap()
+        }
+
         async fn count(&self, scope: RealmScope) -> (i64, i64) {
             sqlx::query_as(
                 "SELECT (SELECT count(*) FROM users WHERE realm_id=$1 AND id=$2),
@@ -513,6 +564,10 @@ mod tests {
             .await
             .unwrap()
         }
+    }
+
+    fn with_profiles() -> bool {
+        std::env::var("AUTHIKA_TEST_PROFILES").as_deref() == Ok("1")
     }
 
     // Two realms reuse the same user, client and session identifiers.
@@ -534,6 +589,19 @@ mod tests {
             repo.create_user(tenant, tenant.subject(user), "synthetic")
                 .await
                 .unwrap();
+            if with_profiles() {
+                sqlx::query(
+                    "INSERT INTO public.demo_accounts
+                     (realm_id,user_id,destination,verified,revision,minimum,hashes,proof,issued_at)
+                     VALUES ($1,$2,$3,true,2,16,ARRAY['private-hash'],decode(repeat('ab',32),'hex'),now())",
+                )
+                .bind(tenant.0)
+                .bind(user)
+                .bind(Uuid::new_v4())
+                .execute(&repo.pool)
+                .await
+                .unwrap();
+            }
             repo.register_client(tenant, tenant.public("web"), "https://web.example.test/cb")
                 .await
                 .unwrap();
@@ -683,6 +751,28 @@ mod tests {
         .unwrap();
         assert!(expected);
         assert!(!document.contains(&f.other.0.to_string()));
+        let document: serde_json::Value = serde_json::from_str(&document).unwrap();
+        if with_profiles() {
+            let profile = &document["profile"];
+            assert_eq!(profile.as_object().unwrap().len(), 5);
+            let destination: Uuid = sqlx::query_scalar(
+                "SELECT destination FROM public.demo_accounts WHERE realm_id=$1 AND user_id=$2",
+            )
+            .bind(scope.0)
+            .bind(f.user)
+            .fetch_one(&repo.pool)
+            .await
+            .unwrap();
+            assert_eq!(profile["destination"], destination.to_string());
+            assert_eq!(profile["verified"], true);
+            assert_eq!(profile["revision"], 2);
+            assert_eq!(profile["minimum"], 16);
+            assert!(profile["issued_at"].is_string());
+            assert!(!document.to_string().contains("private-hash"));
+            assert!(!document.to_string().contains(&"ab".repeat(32)));
+        } else {
+            assert_eq!(document.get("profile"), Some(&serde_json::Value::Null));
+        }
         let foreign = Operator {
             realm: f.other.0,
             ..f.requests
@@ -716,6 +806,22 @@ mod tests {
             Err(PrivacyError::UnknownData)
         );
         tx.rollback().await.unwrap();
+        if with_profiles() {
+            let mut tx = f.second.pool.begin().await.unwrap();
+            sqlx::query(
+                "CREATE TABLE unknown_profile_child (
+                realm_id uuid, user_id uuid, FOREIGN KEY (realm_id,user_id)
+                REFERENCES public.demo_accounts(realm_id,user_id) ON DELETE CASCADE)",
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            assert_eq!(
+                known_data_only(&mut tx).await,
+                Err(PrivacyError::UnknownData)
+            );
+            tx.rollback().await.unwrap();
+        }
         repo.pool.close().await;
         assert_eq!(
             repo.export_user(scope, f.requests, f.person()).await,
@@ -811,6 +917,9 @@ mod tests {
             Err(PrivacyError::Internal)
         );
         assert_eq!(f.count(scope).await, (1, 1));
+        if with_profiles() {
+            assert!(f.has_profile(scope).await);
+        }
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "ALTER TABLE privacy_tombstones DROP CONSTRAINT {name}"
         )))
@@ -829,6 +938,10 @@ mod tests {
             Ok(Removed::default())
         );
         assert_eq!(f.count(scope).await, (0, 0));
+        if with_profiles() {
+            assert!(!f.has_profile(scope).await);
+            assert!(f.has_profile(f.other).await);
+        }
         assert_eq!(f.count(f.other).await, (1, 1));
         assert_eq!(repo.erased_users(scope, f.requests).await, Ok(vec![f.user]));
         assert_eq!(
@@ -900,6 +1013,10 @@ mod tests {
             Ok(true)
         );
         assert_eq!(f.count(scope).await, (0, 0));
+        if with_profiles() {
+            assert!(!f.has_profile(scope).await);
+            assert!(f.has_profile(f.other).await);
+        }
         assert_eq!(f.count(f.other).await, (1, 1));
     }
 }
