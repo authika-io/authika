@@ -475,3 +475,36 @@ fn rejected_write_is_retried_and_competing_syncs_have_one_winner() {
     });
     assert_eq!(shared.into_inner().unwrap().2.log.len(), 2);
 }
+
+#[test]
+fn group_removal_denies_stale_sign_in_until_revocation_commits() {
+    let (mut federation, mut server, mut store) = synced(vec![person(10, "alice")]);
+    let account = store.log[0].account;
+    server.entries[0].attributes.pop();
+    let login = attempt("alice", "synthetic");
+    assert!(federation.authenticate(login, &mut server).is_err());
+    store.down = true;
+    assert!(federation.sync(plan(1), &mut server, &mut store).is_err());
+    assert!(federation.authenticate(login, &mut server).is_err());
+    assert!(server.binds.is_empty());
+    store.down = false;
+    let report = federation
+        .sync(
+            SyncPlan {
+                max_deactivations: 0,
+                ..plan(1)
+            },
+            &mut server,
+            &mut store,
+        )
+        .unwrap();
+    assert_eq!((report.updated, report.deactivated), (1, 0));
+    let change = store.log.last().unwrap();
+    assert!(change.active && change.groups.is_empty() && change.end_sessions);
+    assert!(federation.authenticate(login, &mut server).unwrap() == account);
+    server.entries = vec![person(10, "renamed")];
+    let renamed = attempt("renamed", "synthetic");
+    assert!(federation.authenticate(renamed, &mut server).is_err());
+    federation.sync(plan(2), &mut server, &mut store).unwrap();
+    assert!(federation.authenticate(renamed, &mut server).unwrap() == account);
+}

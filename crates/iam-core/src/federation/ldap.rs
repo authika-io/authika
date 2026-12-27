@@ -24,6 +24,7 @@ pub enum Transport {
 }
 
 /// Trusted administrator input. The secret and anchor are opaque references.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Settings {
     pub realm: Uuid,
     pub id: Uuid,
@@ -296,6 +297,10 @@ fn valid_login(login: &str) -> bool {
     (1..=255).contains(&login.len()) && login.bytes().all(|b| b.is_ascii_graphic())
 }
 
+fn valid_password(password: &str) -> bool {
+    (1..=1024).contains(&password.len()) && !password.contains('\0')
+}
+
 impl Federation {
     pub fn new(config: Config) -> Self {
         Self {
@@ -424,10 +429,13 @@ impl Federation {
             if old == Some(link) {
                 continue;
             }
-            let end_sessions = !link.active && old.is_some_and(|l| l.active);
+            let deactivated = !link.active && old.is_some_and(|l| l.active);
+            // Existing sessions can carry claims from a removed directory group.
+            let end_sessions =
+                deactivated || old.is_some_and(|l| !l.groups.is_subset(&link.groups));
             match old {
                 None => report.provisioned += 1,
-                _ if end_sessions => report.deactivated += 1,
+                _ if deactivated => report.deactivated += 1,
                 _ => report.updated += 1,
             }
             changes.push(Change {
@@ -460,8 +468,7 @@ impl Federation {
     ) -> Result<Account, Denied> {
         if attempt.state != RealmState::Active
             || !valid_login(attempt.login)
-            || !(1..=1024).contains(&attempt.password.len())
-            || attempt.password.contains('\0')
+            || !valid_password(attempt.password)
         {
             return Err(Denied);
         }
@@ -472,7 +479,14 @@ impl Federation {
         };
         let found = self.map(entry, attempt.now)?;
         let link = self.links.get(&found.subject).ok_or(Denied)?;
-        if !found.active || !link.active || !found.login.eq_ignore_ascii_case(attempt.login) {
+        // Do not issue a session with stale local identity or group claims
+        // while a rename or removal is waiting for the next successful sync.
+        if !found.active
+            || !link.active
+            || !found.login.eq_ignore_ascii_case(attempt.login)
+            || found.login != link.login
+            || !link.groups.is_subset(&found.groups)
+        {
             return Err(Denied);
         }
         client.verify_password(&self.config, &entry.dn, attempt.password)?;

@@ -24,8 +24,16 @@ first, because LDAP servers treat it as an anonymous bind that succeeds.
 ## The network client
 
 `Connector` uses ldap3 0.12.1 and rustls 0.23.49 with the ring provider. The
-caller resolves the trust anchor and bind secret for the realm and passes them
-in with their references, which must match the configuration.
+caller resolves the trust anchor and bind secret for the configured realm and
+directory. Supply those two IDs in `Material` along with both references. All
+four must match before the connector opens a socket. The resolver is trusted
+to check access to the actual material. Scope IDs alone do not prove access.
+
+A connection prepared for a search is consumed on the first attempt. Changing
+the settings, directory profile or search base between connection and search
+fails before the reader bind. Password checks require a user DN below the
+configured base. Passwords must be nonempty, free of NUL bytes and at most
+1024 bytes long.
 
 - Only the supplied root certificates are trusted, never the system store. The
   chain, validity dates and host name are checked on every connection, and no
@@ -55,7 +63,8 @@ as deprecated. It is kept because the database client already uses it.
 | Directory state | Local effect |
 | --- | --- |
 | New active entry | A new account with a random ID |
-| Changed login or mapped group | The same account is updated |
+| Changed login or newly mapped group | The same account is updated |
+| Removed mapped group | Keep the account active and end sessions with stale claims |
 | Missing or disabled entry | The account is closed, groups are cleared and sessions end |
 | Entry returns with the same subject | The same account reopens |
 | Known login with a different subject | A new account, never the old one |
@@ -72,8 +81,10 @@ accounts. Check the directory before raising it. The `Writer` applies all
 changes in one transaction and must refuse logins held by other local accounts.
 
 Sign-in requires a synchronized, active link and rechecks the entry before the
-password bind. A disabled entry is refused at once. Existing sessions end only
-at the next run, so its interval is the longest revocation delay. An unknown
+password bind. A disabled entry, a renamed login or a missing previously
+mapped group blocks sign-in immediately. Sessions with removed privileges end
+at the next successful sync. A failed sync extends that delay, so monitor
+the age of the last successful run and plan an emergency revocation path. An unknown
 login skips the bind and answers faster. Apply rate limits and equalize
 response times to avoid revealing which logins exist.
 
@@ -82,7 +93,7 @@ response times to avoid revealing which logins exist.
 One domain in one forest is supported, reached directly on a writable or
 read-only domain controller. `active_directory::config` requires a controller
 directly inside the domain, and the bind, base and group names must use its
-`dc` components.
+`dc` components as a contiguous suffix, with one component per DNS label.
 
 | Topic | Behavior |
 | --- | --- |
@@ -90,7 +101,7 @@ directly inside the domain, and the bind, base and group names must use its
 | Login | `sAMAccountName` only, not `userPrincipalName` |
 | Disabled and expired accounts | Read from `userAccountControl` and `accountExpires`. Missing values deny. |
 | Lockout, password expiry and logon hours | Enforced by the controller during the bind |
-| Computer and trust accounts | Never provisioned |
+| Computer, temporary duplicate and trust accounts | Never provisioned, even if the normal-account flag is also set |
 | Groups | Direct `memberOf` only. Nested groups and the primary group are not resolved. |
 | Large memberships | A ranged `memberOf` result stops the run |
 | Kerberos, NTLM and certificate sign-in | Not supported |
@@ -103,9 +114,11 @@ Give the bind account read access to the listed attributes and nothing else.
 Run `cargo test --locked -p iam-core --lib federation::ldap` and
 `cargo test --locked -p iam-core --lib federation::active_directory`. The tests
 cover configuration, TLS evidence, filter escaping, name comparison, mapping,
-deprovisioning, outage, recovery, competing runs and account status. The client
-tests need the `openssl` command to make short-lived certificates. They cover
+deprovisioning, stale group claims, outage, recovery, competing runs and
+account status. The client tests need the `openssl` command to make short-lived
+certificates. They cover
 LDAPS, StartTLS refusal and injection, an unknown issuer, a wrong host name, an
 expired certificate, wrong passwords, paging, partial results, malformed
-replies and timeouts. Before runtime use, test the client against a disposable
+replies, timeouts and reuse of secret handles across realms or directories.
+Before runtime use, test the client against a disposable
 OpenLDAP server and domain controller, and obtain human security review.

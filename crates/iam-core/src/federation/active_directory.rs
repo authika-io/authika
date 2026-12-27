@@ -18,6 +18,8 @@ pub(super) const ATTRIBUTES: [&str; 5] = [
 
 const ACCOUNT_DISABLED: u32 = 0x2;
 const NORMAL_ACCOUNT: u32 = 0x200;
+/// Temporary duplicate, interdomain, workstation and server trust accounts.
+const SPECIAL_ACCOUNTS: u32 = 0x100 | 0x800 | 0x1000 | 0x2000;
 /// Seconds between 1601-01-01 and 1970-01-01.
 const EPOCH_OFFSET: u64 = 11_644_473_600;
 const TICKS_PER_SECOND: u64 = 10_000_000;
@@ -38,7 +40,7 @@ pub fn config(settings: Settings, domain: &str) -> Result<Config, Denied> {
         .into_iter()
         .chain(settings.groups.iter().map(|(name, _)| name));
     for name in names {
-        if Dn::parse(name)?.domain() != domain {
+        if !Dn::parse(name)?.in_domain(domain) {
             return Err(Denied);
         }
     }
@@ -57,15 +59,24 @@ pub(super) fn guid(bytes: &[u8]) -> Result<Uuid, Denied> {
 /// Missing or malformed status is an error, never an enabled account. The
 /// controller itself enforces lockout and password expiry during the bind.
 pub(super) fn enabled(entry: &Entry, now: u64) -> Result<bool, Denied> {
-    let number = |name| entry.text(name)?.parse::<u64>().map_err(|_| Denied);
+    let number = |name| {
+        let text = entry.text(name)?;
+        if !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Denied);
+        }
+        text.parse::<u64>().map_err(|_| Denied)
+    };
     let control = u32::try_from(number("userAccountControl")?).map_err(|_| Denied)?;
     let expires = number("accountExpires")?;
+    if expires > i64::MAX as u64 {
+        return Err(Denied);
+    }
     let current = now
         .checked_add(EPOCH_OFFSET)
         .and_then(|s| s.checked_mul(TICKS_PER_SECOND))
         .ok_or(Denied)?;
     // Zero means never, as does the largest signed value.
-    Ok(control & ACCOUNT_DISABLED == 0
+    Ok(control & (ACCOUNT_DISABLED | SPECIAL_ACCOUNTS) == 0
         && control & NORMAL_ACCOUNT != 0
         && (expires == 0 || expires > current))
 }
