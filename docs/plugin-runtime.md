@@ -70,9 +70,15 @@ cargo build --locked --release --target wasm32-unknown-unknown --manifest-path e
 cargo test --locked -p plugin-host --test host -- --ignored
 ```
 
-This is the server contract, not a published SDK. Repository policy places
-SDKs in standalone repositories. An `authika-plugin` repository can wrap this
-contract once the maintainers approve it.
+For a guest project, use the [standalone Rust plugin SDK](https://github.com/authika-io/authika-rust/tree/main/plugin).
+Its typed filter can inspect the event kind, edit attributes or remove them.
+The backend HTTP client is a separate crate. Review the Rust revision in
+`tests/sdk.lock` before running `bash tests/plugin-sdk.sh` with Node 22+
+and the wasm32 target above. This builds the SDK tests against the local
+contract, then builds its example against the SDK's own pinned revision.
+The ABI check denies imports, exercises truncated input and verifies the
+exact redacted result in two realms. The sandbox tests above separately
+cover capability denial, quotas and revocation.
 
 ## Registry
 

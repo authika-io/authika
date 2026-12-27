@@ -16,7 +16,7 @@ bash tests/build-sdks.sh "$clients"
 python -B tests/sdk_live.py "$clients"
 ```
 
-The build downloads and runs code from the six commits in `tests/sdk.lock`.
+The build downloads and runs code from the six login client commits in `tests/sdk.lock`.
 Review changes to these pins before running the build. If Maven uses a custom
 local repository, set `MAVEN_REPO_LOCAL` to its path for the Java runner.
 
