@@ -1,0 +1,104 @@
+name: Platform rehearsals
+on:
+  pull_request:
+    paths:
+      - 'apps/server/**'
+      - 'crates/iam-core/**'
+      - 'deploy/**'
+      - 'migrations/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'Cargo.lock'
+      - 'Dockerfile'
+      - '.github/workflows/platform.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rehearsals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: authika
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d authika"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # The runner image already has PostgreSQL server programs.
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends redis-server
+      - run: cargo build --locked -p authika-server --bin authika-server --example replica --example oidc
+      - name: Shared cache over TLS
+        run: |
+          cargo test --locked -p iam-core --lib cache:: -- --include-ignored
+      - name: Session gate and policy publication
+        env:
+          AUTHIKA_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/authika
+        run: |
+          for file in migrations/*.sql; do
+            psql "$AUTHIKA_TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -f "$file"
+          done
+          cargo test --locked -p iam-core --lib postgres::session_gate:: -- --ignored
+          cargo test --locked -p iam-core --lib postgres::policies:: -- --ignored
+      - run: python3 -B tests/rehearsal.py
+      - run: python3 -B tests/query_plans.py
+      - run: python3 -B tests/auth_load.py
+      - run: python3 -B tests/grafana.py
+      - run: python3 -B tests/grafana_live.py
+      - run: python3 -B tests/server_live.py
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AUTHIKA_KIND_CONTEXT: kind-authika
+      AUTHIKA_REQUIRE_NETWORK_POLICY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -B tests/helm.py Render
+      - name: Check the operator
+        working-directory: deploy/operator
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+      - run: python3 -B tests/kube_operator.py Schema
+      - name: Audit the operator lockfile
+        run: |
+          cargo +1.100.1 install cargo-audit --version 0.22.2 --locked --registry crates-io
+          cargo +1.100.1 audit --file deploy/operator/Cargo.lock
+      - name: Build and load images
+        env:
+          POSTGRES: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+          METRICS: rancher/mirrored-metrics-server:v0.8.0@sha256:89258156d0e9af60403eafd44da9676fd66f600c7934d468ccc17e42b199aee2
+          NODE: kindest/node:v1.33.4@sha256:25a6018e48dfcaee478f4a59af81157a437f15e6e140bf103f85a2e7cd0cbbf2
+        run: |
+          docker build -q -t authika-server:one .
+          docker tag authika-server:one authika-server:two
+          docker build -q -t authika-operator:rehearsal deploy/operator
+          docker pull -q "$POSTGRES" && docker tag "$POSTGRES" postgres:rehearsal
+          docker pull -q "$METRICS" && docker tag "$METRICS" rancher/mirrored-metrics-server:v0.8.0
+          kind create cluster --name authika --image "$NODE" --wait 120s
+          kind load docker-image --name authika authika-server:one authika-server:two \
+            authika-operator:rehearsal postgres:rehearsal rancher/mirrored-metrics-server:v0.8.0
+          kubectl --context kind-authika apply -f tests/fixtures/metrics-server.yaml
+          kubectl --context kind-authika -n kube-system rollout status deployment/metrics-server --timeout=120s
+      - run: python3 -B tests/helm.py Install
+      - run: python3 -B tests/autoscaling.py
+      - run: python3 -B tests/kube_operator.py Operator

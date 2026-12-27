@@ -5,6 +5,10 @@ deadline. Use connect_with_limits to reduce either ceiling. Zero and larger
 limits are errors. TLS hostname and certificate verification remain mandatory
 on both public paths. The loopback integration fixture alone disables TLS.
 
+Session checks and readiness also bound the query and discard a connection
+that goes silent. Other repository calls do not yet. After a network partition
+they can hold a slot until TCP gives up.
+
 Budget each repository pool separately across all replicas, including rollout
 overlap. Reserve capacity for readiness (one additional slot per configured
 probe pool), maintenance and other services. Share the repository instead

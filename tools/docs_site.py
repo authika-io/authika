@@ -24,9 +24,9 @@ SECTIONS = {
 }
 # Include companion documents only in versions where those features exist.
 for section, names in {
-    "Start here": ["configuration"],
-    "Design": ["flow-engine"],
-    "Storage": ["identity-storage", "migrations", "user-search"],
+    "Start here": ["configuration", "kubernetes", "tracing"],
+    "Design": ["flow-engine", "high-availability", "multi-region"],
+    "Storage": ["identity-storage", "migrations", "user-search", "query-performance"],
     "Security": ["security/provenance", "security/sbom", "security/incident-response"],
     "Delivery": ["benchmarks", "testing", "api-deprecation", "backward-compatibility"],
 }.items():
