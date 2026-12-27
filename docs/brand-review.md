@@ -1,6 +1,6 @@
 # Authika name and logo review
 
-**Open, updated 2026-12-27.** No trademark clearance or ownership determination
+**Name kept, legal check pending. Updated 2026-12-27.** No trademark clearance or ownership determination
 has been obtained. The research found similar names in the same market. Keep legal correspondence and agreements private.
 
 ## Evidence collected
@@ -54,6 +54,13 @@ These need an interactive session or a professional search.
 
 Changing the name is cheapest now, before a first release or published packages.
 
+## Owner decision
+
+On 2026-12-27 the project owner, GitHub `walidjlidi`, decided to keep the name
+Authika and to obtain a trademark lawyer's advice before launch. Paid promotion,
+a trademark filing and a stable release wait for that advice. The risks above
+stay open until then.
+
 ## Owner checklist before launch
 
 1. Identify the intended rights holder, launch territories, goods and services.
@@ -72,6 +79,5 @@ Changing the name is cheapest now, before a first release or published packages.
    assignments and employer IP clearance. Confirm permission for modifications,
    redistribution and trademark use. Escalate conflicting marks, ownership gaps
    and unclear licenses to qualified counsel before promotion.
-5. Record a dated owner decision and non-sensitive summary in
-   [#62](https://github.com/authika-io/authika/issues/62). Keep promotion on hold
+5. Record the outcome of the legal check on this page without private details. Keep promotion on hold
    while any required evidence is missing. Recheck any proposed replacement.
