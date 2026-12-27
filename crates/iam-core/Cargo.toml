@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 argon2 = { version = "=0.5.3", features = ["std", "zeroize"] }
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 httparse = "=1.10.1"
 ldap3 = { version = "=0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 ring = "=0.17.14"
@@ -16,7 +16,7 @@ serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "tls-rustls-ring-native-roots"] }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
-uuid = { version = "=1.29.3", features = ["serde", "v4"] }
+uuid = { version = "=1.30.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
 aws-lc-rs = "=1.20.0"
