@@ -26,6 +26,7 @@ The calling service authenticates the operator and verifies the duty and realm
 on every call. The repository then rejects a foreign realm or wrong duty.
 
 - **Requests** operators set the policy, export data and request erasure.
+- **Scheduler** operators run batches under an existing policy. They cannot change it.
 - **Holds** operators place and release holds. The person who placed a hold
   cannot release it.
 
@@ -54,9 +55,22 @@ ID before serving traffic.
 
 ## Retention runs
 
-Call `enforce_retention` for each realm at least daily. It does nothing until
-the realm has a policy. A run is one transaction, so a failure changes nothing
-and the next run repeats it. Overlapping workers skip accounts that are locked.
+The synthetic repository provides `run_retention` for one authorized realm.
+The embedding service supplies a trusted assignment lookup that returns
+the current operator or `None` if revoked or unavailable. Never derive this
+assignment from a request. Each batch checks the scheduler duty and realm.
+The lower-level transaction is private. A missing policy or unknown table
+stops the worker before deletion. A batch handles 1 to 1000 accounts per
+step. Overlapping workers skip locked accounts.
+
+The worker starts immediately. Choose a normal delay between one minute
+and one day after a batch, allowing for runtime and backlog when setting
+operational deadlines. A full batch schedules another pass after one second.
+An internal database error retries after one, two and four seconds. The
+worker checks authorization again each time, then returns an error after
+the fourth failure. Investigate before restarting. Sending the stop signal
+or dropping the sender lets the current transaction finish. A restart
+rechecks holds and deadlines from the database. Never log subject details.
 Run it with a separate database role that may delete rows. The normal
 [application role](../deploy/postgres/app-role.sql) cannot.
 
@@ -78,6 +92,6 @@ failed run, reuse of an erased ID and repeated erasure.
 
 ## Remaining work
 
-Legal review, lawful basis and retention periods, a runtime scheduler and
-endpoint, durable audit of privacy operations, client metadata and the demo
+Legal review, lawful basis and retention periods, reviewed schema migration,
+service wiring, monitoring and an authorized endpoint, durable audit of privacy operations, client metadata and the demo
 account tables remain open.

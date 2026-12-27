@@ -46,7 +46,7 @@ This table covers every open M0 issue.
 | #291 Disaster recovery | [Runbook](security/recovery.md) with fencing and failback drill | Named roles, approved objectives and a witnessed run |
 | #295 Data management | [Inventory and controls](privacy.md) | Legal review |
 | #296 Export and deletion | Scoped export, delayed erasure and repeat after restore | Coverage of the demo account tables and a reviewed migration |
-| #297 Retention | Expiry, holds, two-person release and safe retries | A runtime scheduler and a reviewed migration |
+| #297 Retention | Expiry, holds, two-person release and safe retries | Service wiring and a reviewed migration |
 
 ## Operations and policies
 
