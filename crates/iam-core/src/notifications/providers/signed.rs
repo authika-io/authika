@@ -279,6 +279,7 @@ impl Service for OracleEmail {
     /// The only recipient is either accepted or on the suppression list.
     fn verdict(&self, response: &Response) -> Outcome {
         judge(response, |value| {
+            has_text(&value["messageId"])?;
             has_text(&value["envelopeId"])?;
             Some(value["suppressedRecipients"].as_array()?.is_empty())
         })

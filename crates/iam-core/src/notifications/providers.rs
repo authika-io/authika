@@ -183,6 +183,11 @@ pub struct ElasticEmail {
     pub key: Secret,
 }
 
+/// Uses the v5 endpoint and response envelope. Keep v4 callers opt-in.
+pub struct ElasticEmailV5 {
+    pub key: Secret,
+}
+
 pub enum Smtp2GoRegion {
     /// Routed by request origin. Prefer an explicit region.
     Global,
@@ -495,11 +500,61 @@ impl Service for ElasticEmail {
     }
 
     fn verdict(&self, response: &Response) -> Outcome {
-        // The key could not be confirmed, so the service sent nothing.
-        if response.status == 503 {
+        // A proxy can also return 503. Require the documented unsent result.
+        if response.status == 503
+            && body(response).is_some_and(|v| {
+                v["Error"] == "Idempotency-Key could not be confirmed, retry later"
+            })
+        {
             return Outcome::Transient;
         }
         judge(response, |value| has_text(&value["TransactionID"]))
+    }
+}
+
+impl Service for ElasticEmailV5 {
+    fn request(&self, m: &Message) -> Option<Request> {
+        let body = json!({
+            "Recipients": {"To": [m.to.as_str()]},
+            "Content": {
+                "From": m.from.as_str(),
+                "Subject": m.subject,
+                "Body": [{"ContentType": "Html", "Content": m.html, "Charset": "utf-8"}]
+            },
+            "Options": {"TrackClicks": false, "TrackOpens": false}
+        });
+        let credential = ("X-Auth-Token", self.key.expose().into());
+        let path = "/v5/emails/transactional";
+        Some(idempotent(
+            post("api.elasticemail.com", path, credential, body),
+            m,
+        ))
+    }
+
+    fn verdict(&self, response: &Response) -> Outcome {
+        match response.status {
+            202 => judge(response, |value| {
+                if !matches!(value["state"].as_str()?, "Pending" | "Complete")
+                    || !value["blockers"].as_array()?.is_empty()
+                {
+                    return None;
+                }
+                has_text(&value["data"]["TransactionId"])
+            }),
+            200..=299 => Outcome::Unknown,
+            // A 503 may also mean api_outcome_unknown. Only retry a
+            // confirmed refusal, preserving the original idempotency key.
+            503 if body(response).is_some_and(|v| {
+                matches!(
+                    v["code"].as_str(),
+                    Some("idempotency_key_unconfirmed" | "api_unavailable")
+                )
+            }) =>
+            {
+                Outcome::Transient
+            }
+            status => refused(status),
+        }
     }
 }
 
@@ -656,6 +711,9 @@ impl Service for SendPulse {
 
 impl Service for SocketLabs {
     fn request(&self, m: &Message) -> Option<Request> {
+        if self.server == 0 || m.subject.chars().count() > 200 {
+            return None;
+        }
         let host = match self.host {
             SocketLabsHost::Classic => "inject.socketlabs.com",
             SocketLabsHost::Cx => "inject-cx.socketlabs.com",
@@ -696,10 +754,10 @@ impl Service for SocketLabs {
             return Outcome::Transient;
         }
         judge(response, |value| match value["ErrorCode"].as_str()? {
-            "Success" => Some(true),
-            // The vendor client defines these without stating the result.
-            "Warning" | "Timeout" | "InternalError" | "UnknownError" | "" => None,
-            _ => Some(false),
+            "Success" if value["MessageResults"].as_array()?.is_empty() => Some(true),
+            "InvalidAuthentication" | "NoValidRecipients" => Some(false),
+            // Preserve ambiguous or unrecognized results for reconciliation.
+            _ => None,
         })
     }
 }
