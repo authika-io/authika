@@ -1,6 +1,13 @@
 //! Bounded single-writer audit rehearsal. All timestamps are trusted Unix seconds.
 //! The application resolves current principals, event IDs and resource ownership.
-use crate::{analytics, organization::RealmUser};
+use crate::{
+    agents::{
+        activity::{Activity, Phase},
+        authorization,
+    },
+    analytics,
+    organization::RealmUser,
+};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -56,6 +63,7 @@ pub enum Details {
         target: Target,
         action: Action,
     },
+    Agent(Activity),
 }
 
 /// No free text, credentials, addresses, tokens, Debug or wire deserialization.
@@ -87,6 +95,11 @@ impl EventV1 {
                         && !target.id.is_nil()
                         && target.id != self.id
                         && (target.kind != Resource::Realm || target.id == self.realm)
+                }
+                Details::Agent(activity) => {
+                    local(activity.delegator)
+                        && activity.agent.id != self.id
+                        && activity.valid(self.realm)
                 }
             }
     }
@@ -131,6 +144,7 @@ impl EventV1 {
 pub enum Class {
     Authentication,
     Administration,
+    Agent,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -158,10 +172,23 @@ impl Filter {
                 Some(action),
                 Some(target.id),
             ),
+            Details::Agent(activity) => (
+                Class::Agent,
+                Some(activity.delegator.user),
+                None,
+                Some(activity.permission.resource),
+            ),
+        };
+        // Agent activity is attributable to both the agent and its delegator.
+        let agent = match event.details {
+            Details::Agent(activity) => Some(activity.agent.id),
+            _ => None,
         };
         self.class.is_none_or(|value| value == class)
             && self.outcome.is_none_or(|value| value == event.outcome)
-            && self.actor.is_none_or(|value| Some(value) == actor)
+            && self
+                .actor
+                .is_none_or(|value| Some(value) == actor || Some(value) == agent)
             && self.action.is_none_or(|value| Some(value) == action)
             && self.target.is_none_or(|value| Some(value) == target)
     }

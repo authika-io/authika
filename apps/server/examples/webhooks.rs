@@ -83,6 +83,11 @@ impl Outbox {
         event: EventV1,
     ) -> Result<Delivery, Error> {
         self.journal.record(writer, now, event, |valid| {
+            // Notice version 1 cannot describe agent activity. Refuse rather
+            // than deliver it mislabeled as an authentication event.
+            if matches!(valid.details, Details::Agent(_)) {
+                return false;
+            }
             self.pending.retain(|_, job| now < job.expires);
             if self.pending.len() >= CAPACITY {
                 return false;

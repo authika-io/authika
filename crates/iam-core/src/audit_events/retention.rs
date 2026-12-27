@@ -5,7 +5,7 @@ use super::*;
 pub(super) const MAX_DAYS: u16 = 90;
 const MAX_HOLDS: usize = 64;
 
-/// Preserve events in a half-open time range, optionally for one actor or target.
+/// Preserve events in a half-open time range, optionally for one actor, agent or target.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Hold {
     pub from: u64,
@@ -15,12 +15,19 @@ pub struct Hold {
 
 impl Hold {
     pub(super) fn covers(&self, event: &EventV1) -> bool {
-        let (first, second) = match event.details {
-            Details::Login { subject } => (subject.map(|s| s.user), None),
-            Details::Administrator { actor, target, .. } => (Some(actor.user), Some(target.id)),
+        let subjects = match event.details {
+            Details::Login { subject } => [subject.map(|s| s.user), None, None],
+            Details::Administrator { actor, target, .. } => {
+                [Some(actor.user), Some(target.id), None]
+            }
+            Details::Agent(activity) => [
+                Some(activity.delegator.user),
+                Some(activity.permission.resource),
+                Some(activity.agent.id),
+            ],
         };
         (self.from..self.until).contains(&event.at)
-            && (self.subject.is_none() || self.subject == first || self.subject == second)
+            && (self.subject.is_none() || subjects.contains(&self.subject))
     }
 }
 
@@ -218,6 +225,20 @@ mod tests {
         assert_eq!(j.entries.len(), 1);
         j.release_hold(Some(CUSTODIAN), 4 * DAY, 2, HOLD).unwrap();
         assert_eq!(j.held(Some(CUSTODIAN), 4 * DAY, second).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hold_finds_agent_activity_by_agent_person_or_resource() {
+        let hold = |subject| Hold {
+            subject: Some(subject),
+            ..scope(0, 9 * DAY)
+        };
+        for subject in [AGENT, ACTOR.user, TARGET] {
+            assert!(hold(subject).covers(&agent(1, DAY)));
+        }
+        for subject in [AUDIENCE, READER.user] {
+            assert!(!hold(subject).covers(&agent(1, DAY)));
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub enum Fault {
 }
 
 /// Fixed-width, tagged fields. Changing this layout needs a new chain version.
+/// A new event kind takes an unused tag and leaves existing digests unchanged.
 fn link(previous: &[u8; 32], sequence: u64, event: &EventV1) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(LINK);
@@ -81,6 +82,25 @@ fn link(previous: &[u8; 32], sequence: u64, event: &EventV1) -> [u8; 32] {
                 Action::Delete => 4,
                 Action::Grant => 5,
                 Action::Revoke => 6,
+            }]);
+        }
+        Details::Agent(activity) => {
+            hash.update([4]);
+            hash.update(activity.agent.realm.as_bytes());
+            hash.update(activity.agent.id.as_bytes());
+            hash.update(activity.delegator.realm.as_bytes());
+            hash.update(activity.delegator.user.as_bytes());
+            hash.update(activity.permission.audience.as_bytes());
+            hash.update([match activity.permission.action {
+                authorization::Action::Read => 1,
+                authorization::Action::Write => 2,
+                authorization::Action::Delete => 3,
+                authorization::Action::Invoke => 4,
+            }]);
+            hash.update(activity.permission.resource.as_bytes());
+            hash.update([match activity.phase {
+                Phase::Decided => 1,
+                Phase::Executed => 2,
             }]);
         }
     }
@@ -337,6 +357,45 @@ mod tests {
                 assert!(seen.insert(chain.checkpoint().digest));
             }
         }
+    }
+
+    #[test]
+    fn every_agent_field_is_bound() {
+        let Details::Agent(base) = agent(1, DAY).details else {
+            panic!()
+        };
+        let other = Uuid::from_u128(500);
+        let mut changed = vec![base; 5];
+        changed[1].agent.id = other;
+        changed[2].delegator.user = other;
+        changed[3].permission.audience = other;
+        changed[4].permission.resource = other;
+        for action in [
+            authorization::Action::Read,
+            authorization::Action::Delete,
+            authorization::Action::Invoke,
+        ] {
+            let mut activity = base;
+            activity.permission.action = action;
+            changed.push(activity);
+        }
+        let mut decided = base;
+        decided.phase = Phase::Decided;
+        changed.push(decided);
+        let total = changed.len();
+        let digests: std::collections::HashSet<_> = changed
+            .into_iter()
+            .map(|activity| {
+                let mut chain = Chain::genesis(REALM).unwrap();
+                let event = EventV1 {
+                    details: Details::Agent(activity),
+                    ..login(1, DAY)
+                };
+                chain.append(event, |_| true).unwrap();
+                chain.checkpoint().digest
+            })
+            .collect();
+        assert_eq!(digests.len(), total);
     }
 
     #[test]
