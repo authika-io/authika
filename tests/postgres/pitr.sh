@@ -79,7 +79,15 @@ touch /tmp/$1/recovery.signal"
 # A gap must stop recovery instead of silently opening an older state.
 run sh -ec "cp -r /tmp/archive /tmp/gapped && rm /tmp/gapped/$segment"
 prepare incomplete 5502 gapped "$target"
-if start incomplete 2>/dev/null; then
+# The server may briefly serve read-only queries before it reaches the gap, so a
+# successful start proves nothing. It must stop by itself and never open for writes.
+start incomplete 2>/dev/null || true
+for _ in {1..300}; do
+    run pg_ctl -D /tmp/incomplete status >/dev/null 2>&1 || break
+    sleep 0.1
+done
+if run pg_ctl -D /tmp/incomplete status >/dev/null 2>&1 ||
+    run grep -Eq 'archive recovery complete|ready to accept connections' /tmp/incomplete.log; then
     echo 'Recovery opened despite a missing log segment' >&2
     exit 1
 fi
