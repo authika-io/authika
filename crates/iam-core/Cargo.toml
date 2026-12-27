@@ -6,12 +6,19 @@ license.workspace = true
 
 [dependencies]
 argon2 = { version = "=0.5.3", features = ["std", "zeroize"] }
+base64 = "=0.22.1"
+httparse = "=1.10.1"
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "tls-rustls-ring-native-roots"] }
 tokio = { workspace = true, features = ["sync"] }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
+aws-lc-rs = "=1.20.0"
 totp-rs = { version = "=6.0.0", default-features = false, features = ["std", "gen_secret", "zeroize"] }
 webauthn-rs = { version = "=0.6.3", default-features = false }
 webauthn-authenticator-rs = { version = "=0.6.3", default-features = false, features = ["softpasskey"] }

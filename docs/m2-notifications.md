@@ -2,7 +2,8 @@
 
 The Rust `iam_core::notifications` module implements the process-local
 worker contract from the [authentication design](authentication-sdk-contracts.md).
-It does not contact a mail service. The examples below assume authorized
+The module itself does not contact a mail service. See the
+[SMTP and provider adapters](m2-email-providers.md) for that boundary. The examples below assume authorized
 server-side callers and synthetic inputs.
 
 ## Preparing an intent
