@@ -2,9 +2,10 @@
 
 This synthetic exercise checks a submitted password with one legacy service and
 then creates the local account. **It needs a dedicated security review before
-any use.** The [compatibility contract](migration-compatibility.md) prefers a redirect to
-the legacy issuer, which never shows the password to Authika. Use this adapter
-only if reviewers accept that weaker option. No HTTP transport is included,
+any use.** The maintainer chose this check over a redirect to the legacy issuer, which
+would never show the password to Authika. It is the only exception to the
+[compatibility contract](migration-compatibility.md)'s rule against forwarded
+passwords, and reviewers must weigh that exposure. No HTTP transport is included,
 and nothing in the server or the hosted login exercise calls it.
 
 ## Password check
