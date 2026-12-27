@@ -359,8 +359,57 @@ fn cases() -> Vec<Case> {
             accepted: || vec![reply(200, r#"{"TransactionID":"1","MessageID":"2"}"#)],
             rejected: &[(422, "{}")],
             // Documented: the key was not confirmed and nothing was sent.
-            transient: &[(503, "{}")],
+            transient: &[(
+                503,
+                r#"{"Error":"Idempotency-Key could not be confirmed, retry later"}"#,
+            )],
             ambiguous: &[(409, "{}")],
+        },
+        Case {
+            name: "Elastic Email v5",
+            service: || Box::new(ElasticEmailV5 { key: key() }),
+            host: "api.elasticemail.com",
+            path: "/v5/emails/transactional",
+            credential: Some(("X-Auth-Token", "synthetic-key")),
+            stable: Stable::Header("Idempotency-Key"),
+            body: |_| {
+                Some(json!({
+                    "Recipients": {"To": [TO]},
+                    "Content": {
+                        "From": FROM, "Subject": SUBJECT,
+                        "Body": [{"ContentType": "Html", "Content": HTML, "Charset": "utf-8"}]
+                    },
+                    "Options": {"TrackClicks": false, "TrackOpens": false}
+                }))
+            },
+            accepted: || {
+                vec![reply(
+                    202,
+                    r#"{"state":"Pending","data":{"TransactionId":"1"},"blockers":[]}"#,
+                )]
+            },
+            rejected: &[
+                (422, r#"{"code":"idempotency_key_reused"}"#),
+                (403, r#"{"code":"daily_send_limit_reached"}"#),
+            ],
+            transient: &[
+                (503, r#"{"code":"idempotency_key_unconfirmed"}"#),
+                (503, r#"{"code":"api_unavailable"}"#),
+            ],
+            ambiguous: &[
+                (409, r#"{"code":"idempotency_key_in_progress"}"#),
+                (503, r#"{"code":"api_outcome_unknown"}"#),
+                (202, r#"{"state":"Pending","data":{},"blockers":[]}"#),
+                (
+                    202,
+                    r#"{"state":"Blocked","data":{"TransactionId":"1"},"blockers":[]}"#,
+                ),
+                (
+                    202,
+                    r#"{"state":"Pending","data":{"TransactionId":"1"},"blockers":[{}]}"#,
+                ),
+                (200, r#"{"TransactionID":"1"}"#),
+            ],
         },
         Case {
             name: "SMTP2GO",
@@ -525,7 +574,11 @@ fn cases() -> Vec<Case> {
                 r#"{"messageId":"1","envelopeId":"2","suppressedRecipients":[{"email":"x"}]}"#,
             )],
             transient: &[],
-            ambiguous: &[(200, r#"{"messageId":"1","envelopeId":"2"}"#)],
+            ambiguous: &[
+                (200, r#"{"messageId":"1","envelopeId":"2"}"#),
+                (200, r#"{"envelopeId":"2","suppressedRecipients":[]}"#),
+                (200, r#"{"messageId":"1","suppressedRecipients":[]}"#),
+            ],
         },
         Case {
             name: "Mailtrap",
@@ -591,6 +644,12 @@ fn cases() -> Vec<Case> {
             ],
             transient: &[(200, r#"{"ErrorCode":"OverQuota"}"#)],
             ambiguous: &[
+                (200, r#"{"ErrorCode":"Success"}"#),
+                (
+                    200,
+                    r#"{"ErrorCode":"Success","MessageResults":[{"ErrorCode":"Timeout"}]}"#,
+                ),
+                (200, r#"{"ErrorCode":"Unexpected"}"#),
                 (200, r#"{"ErrorCode":"Warning"}"#),
                 (200, r#"{"ErrorCode":"Timeout"}"#),
                 (200, r#"{"ErrorCode":"InternalError"}"#),
@@ -697,7 +756,8 @@ fn listed(replies: &[(u16, &str)]) -> Vec<Reply> {
 #[test]
 fn all_tracked_providers_are_covered() {
     let names: std::collections::HashSet<_> = cases().iter().map(|case| case.name).collect();
-    assert_eq!(names.len(), 20);
+    // Twenty providers, with separate Elastic Email v4 and v5 wire contracts.
+    assert_eq!(names.len(), 21);
 }
 
 #[test]
@@ -796,14 +856,33 @@ fn throttling_and_refused_connections_are_retried_with_the_same_reference() {
 }
 
 #[test]
+fn throttle_recovery_stops_after_acceptance_and_does_not_expose_provider_text() {
+    for case in cases() {
+        let script = Script::default();
+        script.replies.lock().unwrap().extend([
+            reply(429, r#"{"detail":"synthetic-key"}"#),
+            (case.accepted)().remove(0),
+        ]);
+        let m = mailbox(&case, &script);
+        let a = intent();
+        let throttled = m.send(Active, a);
+        assert_eq!(throttled, Ok(Status::Ready), "{}", case.name);
+        assert!(!format!("{throttled:?}").contains("synthetic-key"));
+        assert_eq!(m.send(Active, a), Ok(Status::Accepted), "{}", case.name);
+        assert_eq!(m.send(Active, a), Ok(Status::Accepted), "{}", case.name);
+        let sent = script.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].body, sent[1].body);
+    }
+}
+
+#[test]
 fn timeouts_outages_and_malformed_results_never_resend() {
     for case in cases() {
         let name = case.name;
         check(&case, [Err(Failure::Ambiguous)], Status::Unknown);
         check(&case, listed(case.ambiguous), Status::Unknown);
-        let safe_503 = case.transient.iter().any(|(status, _)| *status == 503);
         let outages = [408, 500, 502, 503, 504].into_iter();
-        let outages = outages.filter(|status| !(safe_503 && *status == 503));
         check(
             &case,
             outages.map(|status| reply(status, "<html>")),
@@ -960,6 +1039,11 @@ fn regional_hosts_are_fixed() {
         host: SocketLabsHost::Classic,
     };
     assert_eq!(host(&classic), "inject.socketlabs.com");
+    let invalid = SocketLabs {
+        server: 0,
+        ..classic
+    };
+    assert!(invalid.request(&message).is_none());
 }
 
 #[test]
