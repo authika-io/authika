@@ -1,11 +1,15 @@
 """Check the committed policy, then prove that each rule rejects a violation."""
+from datetime import date
+import hashlib
 from pathlib import Path
+from unittest.mock import patch
 import sys
 import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import supply_chain as policy
+from tools.release import exceptions
 
 PIN = "a" * 40
 GOOD = f"""name: Example
@@ -111,6 +115,58 @@ class Licenses(unittest.TestCase):
                 policy.licenses(self.report("MIT") | change, self.sbom())
         with self.assertRaises(ValueError):
             policy.licenses(self.report("MIT"), dict(components=[]))
+
+
+class Exceptions(unittest.TestCase):
+    def setUp(self):
+        self.lock = (b'[[package]]\nname="demo"\nversion="1"\nsource="registry"\nchecksum="abc"\n')
+        item = dict(name="demo", version="1", sha256="abc", reviewed_exception=True, license="MPL-2.0")
+        self.report = dict(target=None, excluded=[], packages=[item],
+                           lock_sha256=hashlib.sha256(self.lock).hexdigest())
+        self.sbom = dict(components=[dict(name="iam-core", version="1")])
+        self.audit = {
+            "settings": dict(ignore=[], severity=None, target_arch=[], target_os=[],
+                             informational_warnings=["unmaintained", "unsound", "notice"]),
+            "vulnerabilities": dict(found=False, count=0, list=[]),
+            "warnings": {"notice": [dict(package=dict(name="demo", version="1", checksum="abc"),
+                                         advisory=dict(id="SYNTHETIC"))]},
+            "database": {"last-commit": "a" * 40},
+            "lockfile": {"dependency-count": 1},
+        }
+
+    def required(self):
+        return exceptions.required(self.lock, self.report, self.sbom, self.audit)
+
+    def test_decisions(self):
+        needed = self.required()
+        self.assertEqual(needed, {(why, "demo", "1") for why in ("metadata", "license", "SYNTHETIC")})
+        today = date(2030, 1, 1)
+        good = [dict(reason=why, package=name, version=v, owner="team", reviewer="other",
+                     control="isolated", remediation="replace", expires="2030-01-02")
+                for why, name, v in sorted(needed)]
+        for change in (dict(owner="TBD"), dict(reviewer=" TEAM "), dict(expires="2030-01-01"),
+                       dict(version="2"), dict(control=""), dict(remediation="pending")):
+            with self.assertRaises(ValueError):
+                exceptions.verify(needed, [good[0] | change, *good[1:]], today)
+        for decisions in [good[1:], good + good]:
+            with self.assertRaises(ValueError):
+                exceptions.verify(needed, decisions, today)
+        exceptions.verify(needed, good, today)
+
+    def test_filtered_or_unrelated_scan(self):
+        for field, value in [("ignore", ["SYNTHETIC"]), ("target_os", ["linux"]),
+                             ("severity", "high"), ("informational_warnings", [])]:
+            with patch.dict(self.audit["settings"], {field: value}), self.assertRaises(ValueError):
+                self.required()
+        with patch.dict(self.audit["vulnerabilities"], found=True), self.assertRaises(ValueError):
+            self.required()
+        with patch.dict(self.report["packages"][0], sha256="other"), self.assertRaises(ValueError):
+            self.required()
+        with patch.dict(self.sbom["components"][0], name="demo"), self.assertRaises(ValueError):
+            self.required()
+        self.lock += b"\n"
+        with self.assertRaises(ValueError):
+            self.required()
 
 
 if __name__ == "__main__":

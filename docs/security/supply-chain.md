@@ -41,14 +41,18 @@ and Import a ruleset, and choose [main.json](../../.github/rulesets/main.json).
 The file alone enforces nothing. `python3 -B tests/launch.py` fails when the
 required checks differ from the workflows. Import the file again after changes.
 
-## Audit on 2026-12-26
+## Local audit on 2026-12-27
+
+Commit `4bbae7c`, Linux x86-64 debug build. RustSec revision `3efcfee55`
+reported zero vulnerabilities and one unmaintained warning. Regenerate
+the inventory and audit for the actual signed release candidate.
 
 | Check | Result |
 |---|---|
-| Locked packages with matching registry checksum and declared source commit | 360 of 360 |
-| Packages under an approved license | 354 |
+| Locked packages with matching registry checksum | 429 of 429 |
+| Packages under an approved license | 423 |
 | Packages under MPL-2.0, used by WebAuthn tests and not shipped | 6 |
-| Runtime packages in the server inventory | 143, all approved |
+| Runtime packages in the server inventory | 168, license check passed |
 
 The [advisory scan](dependency-audit.md) and image scan run in CI. A declared
 source commit does not prove that the published package matches it.
@@ -63,3 +67,32 @@ source commit does not prove that the published package matches it.
 Add an exception only with an owner, reason, compensating control and expiry.
 Approved license names are listed in [the tool](../../tools/supply_chain.py).
 Maintainers should confirm that list, with legal advice where needed.
+
+
+## Private exception decisions
+
+Use fresh reports from the same trusted checkout. Include a separate row
+for each package, version and reason. At this revision there are six
+`license` rows for MPL dependencies, one `RUSTSEC-2026-0543` row for chrono
+and four `metadata` rows. The latter cover omitted repository names for
+cranelift-assembler-x64, cranelift-assembler-x64-meta and
+wasmtime-internal-core, plus the missing upstream commit for embedded-io.
+The pinned checksums in [provenance](../../tools/provenance.py) still apply.
+
+Keep a private JSON array of records with string fields `package`,
+`version`, `reason`, `owner`, `reviewer`, `control`, `remediation` and
+`expires`. Use a separate reviewer and record the first day the decision
+is invalid in UTC as YYYY-MM-DD. No owners or approvals have been assigned.
+
+```sh
+cargo audit --json > audit.json
+python3 -B -m tools.release.exceptions provenance.json server.cdx.json audit.json "$PRIVATE_DECISIONS"
+```
+
+Record the verified decisions and review evidence under
+`artifacts.evidence.dependency_decisions` in the [release record](release-review.md).
+The offline check rejects missing, stale, duplicate or expired decisions,
+filtered scans, declared vulnerabilities and prohibited licenses. It cannot
+establish who signed the evidence, whether the database was current or
+whether a report was fabricated. Verify the source, signatures and scope of
+each input independently. Re-run after dependency changes and before release.
