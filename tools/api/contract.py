@@ -322,7 +322,9 @@ def rust(v):
     safe = ", ".join(f'"{o}"' for o in v["safe"])
     errors = "".join(f'    ({s}, "{e}"),\n' for s, e in v["errors"].items())
     return f"""//! {NOTICE.format(**v)}
+/// Version of the administration API specification.
 pub const SPEC_VERSION: &str = "{v['version']}";
+/// SHA-256 of that specification.
 pub const SPEC_DIGEST: &str = "{v['digest']}";
 pub(crate) const ENDPOINT: &str = "{v['endpoint']}";
 pub(crate) const MAX_PAGE: usize = {v['limit']};
