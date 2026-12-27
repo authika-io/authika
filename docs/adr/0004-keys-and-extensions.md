@@ -1,4 +1,4 @@
-# ADR 0004 • Signing authority and untrusted extensions (proposed)
+# ADR 0004 • Signing authority and untrusted extensions (accepted)
 
 Browser → realm-bound issuer → policy and session store → signer. The signer
 accepts only validated claims from core. Production keys stay non-exportable
@@ -28,3 +28,12 @@ signer has been selected.
 
 Residual risks include stale distributed revocation and host runtime defects.
 Block rollout until independent reviewers attach drill and isolation evidence.
+
+## Review record
+
+| Date | Reviewer | Decision | Reviewed text |
+|---|---|---|---|
+| 2026-12-27 | Project owner, GitHub `walidjlidi` | Accepted, no objections recorded | Commit [ce0ea14](https://github.com/authika-io/authika/commit/ce0ea14) |
+
+This is a maintainer decision, not an independent security review. Changing it
+needs a new review entry or a superseding record.

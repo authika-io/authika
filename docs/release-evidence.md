@@ -12,11 +12,11 @@ This table covers every open M0 issue.
 | Issue | Built | Needed before closing |
 |---|---|---|
 | #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Closing #50 and #64 |
-| #3 ADRs and threat model | [Threat model](security/threat-model.md) and a checked [control matrix](security/controls.md) | Maintainer review of the ADRs and the matrix |
+| #3 ADRs and threat model | ADRs accepted on 2026-12-27, [threat model](security/threat-model.md) and a checked [negative-test matrix](security/controls.md) | Merge review |
 | #4 Community launch | [Roadmap](../ROADMAP.md), [onboarding](../CONTRIBUTING.md), discussions and private reporting enabled | #60, #62 and a contact test with a person who is not a maintainer |
 | #5 Funding | [Eligibility, costs, budget and drafts](../FUNDING.md) with checked links, no applications | Merge review |
 | #50 Dependency updates | Weekly proposals for five ecosystems, ten updates merged on 2026-12-27, locked commands enforced by a test | Required checks on main |
-| #56 Decision records | ADRs 0001 to 0004 | Named reviewer, date and decision for each |
+| #56 Decision records | ADRs 0001 to 0004, each with reviewer, date and decision | Merge review |
 | #60 Governance | [Roles and decision process](../GOVERNANCE.md) | Named maintainers, a conduct contact and a tested channel |
 | #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md) | Pages enabled by an owner and one successful run |
 | #62 Name and logo | [Research and open risks](brand-review.md) | An owner decision on the name |
