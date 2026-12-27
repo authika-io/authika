@@ -32,15 +32,14 @@ impl Dn {
         self.0.len() > base.0.len() && self.0.ends_with(&base.0)
     }
 
-    /// Values of the dc components in order, joined as a DNS name.
-    pub(in crate::federation) fn domain(&self) -> String {
-        let parts: Vec<_> = self
-            .0
-            .iter()
-            .filter(|(name, _)| name == "dc")
-            .map(|(_, value)| value.as_str())
-            .collect();
-        parts.join(".")
+    /// Each domain label must occupy exactly one trailing DC component.
+    pub(in crate::federation) fn in_domain(&self, domain: &str) -> bool {
+        let mut parts = self.0.iter().rev();
+        domain.rsplit('.').all(|label| {
+            parts
+                .next()
+                .is_some_and(|(key, value)| key == "dc" && value == label)
+        }) && parts.all(|(key, _)| key != "dc")
     }
 }
 

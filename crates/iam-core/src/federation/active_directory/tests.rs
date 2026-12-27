@@ -118,11 +118,13 @@ fn synced() -> (Federation, Server, Store) {
 #[test]
 fn only_one_directly_addressed_domain_is_supported() {
     assert!(config(settings(), DOMAIN).is_ok());
-    let edits: [fn(&mut Settings); 9] = [
+    let edits: [fn(&mut Settings); 11] = [
         |s| s.transport = Transport::Plain,
         // The global catalog holds partial attributes from other domains.
         |s| s.port = 3268,
         |s| s.port = 3269,
+        |s| s.base_dn = "OU=People,DC=corp.example,DC=invalid".into(),
+        |s| s.bind_dn = "CN=Reader,DC=corp,OU=X,DC=example,DC=invalid".into(),
         |s| s.host = "corp.example.invalid".into(),
         |s| s.host = "dc1.evilcorp.example.invalid".into(),
         |s| s.host = "dc1.child.corp.example.invalid".into(),
@@ -167,6 +169,11 @@ fn disabled_expired_or_special_accounts_cannot_sign_in_or_be_provisioned() {
         ("514", NEVER),
         ("66050", NEVER),
         ("4096", NEVER),
+        // A contradictory normal + special account must also fail closed.
+        ("4608", NEVER),
+        ("2560", NEVER),
+        ("8704", NEVER),
+        ("768", NEVER),
         ("512", at_now.as_str()),
         ("512", "1"),
     ] {
@@ -194,7 +201,14 @@ fn disabled_expired_or_special_accounts_cannot_sign_in_or_be_provisioned() {
 
 #[test]
 fn unreadable_status_fails_closed_without_deprovisioning() {
-    for (index, value) in [(3, "x"), (3, "-1"), (4, ""), (4, "-5")] {
+    for (index, value) in [
+        (3, "x"),
+        (3, "-1"),
+        (3, "+512"),
+        (4, ""),
+        (4, "-5"),
+        (4, "9223372036854775808"),
+    ] {
         let (mut federation, mut server, mut store) = synced();
         server.entries[0].attributes[index].1 = vec![value.as_bytes().to_vec()];
         assert!(federation.authenticate(SIGN_IN, &mut server).is_err());

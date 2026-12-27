@@ -29,6 +29,9 @@ const PAGE: usize = 500;
 
 /// Resolved by the realm-scoped secret store. No Debug, to keep it out of logs.
 pub struct Material {
+    /// Scope in which both references were resolved.
+    pub realm: Uuid,
+    pub directory: Uuid,
     /// Must equal the reference in the configuration.
     pub trust_anchor: Uuid,
     /// Only these roots are trusted, never the system store.
@@ -120,13 +123,13 @@ pub struct Connector {
     limit: Duration,
     runtime: Option<Runtime>,
     /// A checked connection that has not been used yet.
-    ready: Option<Ldap>,
+    ready: Option<(Ldap, super::Settings, super::Profile)>,
 }
 
 impl Connector {
     /// The limit covers each connection, search or password check as a whole.
     pub fn new(material: Material, limit: Duration) -> Result<Self, Denied> {
-        if material.password.is_empty() || limit.is_zero() {
+        if !super::valid_password(&material.password) || limit.is_zero() {
             return Err(Denied);
         }
         let mut roots = RootCertStore::empty();
@@ -174,7 +177,9 @@ impl Connector {
     }
 
     async fn open(&self, config: &Config) -> Result<(Ldap, Peer), Denied> {
-        if config.trust_anchor() != self.material.trust_anchor
+        if config.settings.realm != self.material.realm
+            || config.settings.id != self.material.directory
+            || config.trust_anchor() != self.material.trust_anchor
             || config.bind_secret() != self.material.bind_secret
         {
             return Err(Denied);
@@ -304,16 +309,26 @@ impl Client for Connector {
     fn connect(&mut self, config: &Config) -> Result<Peer, Denied> {
         self.ready = None;
         let (ldap, peer) = self.run(self.open(config))?;
-        self.ready = Some(ldap);
+        self.ready = Some((ldap, config.settings.clone(), config.profile));
         Ok(peer)
     }
 
     fn search(&mut self, config: &Config, query: &Query<'_>) -> Result<Snapshot, Denied> {
-        let ldap = self.ready.take().ok_or(Denied)?;
+        // A checked connection is single-use, including on scope mismatch.
+        let (ldap, settings, profile) = self.ready.take().ok_or(Denied)?;
+        if settings != config.settings
+            || profile != config.profile
+            || query.base != settings.base_dn
+        {
+            return Err(Denied);
+        }
         self.run(self.read(ldap, config, query))
     }
 
     fn verify_password(&mut self, config: &Config, dn: &str, password: &str) -> Result<(), Denied> {
+        if !super::Dn::parse(dn)?.beneath(&config.base) || !super::valid_password(password) {
+            return Err(Denied);
+        }
         self.run(async {
             // The TLS checks run again, because this is a new connection.
             let (mut ldap, peer) = self.open(config).await?;

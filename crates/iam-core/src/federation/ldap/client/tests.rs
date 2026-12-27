@@ -70,6 +70,8 @@ fn script(rows: Vec<Row>) -> Script {
 
 fn material(root: &str) -> Material {
     Material {
+        realm: Uuid::from_u128(1),
+        directory: Uuid::from_u128(2),
         trust_anchor: ANCHOR,
         roots_pem: pki().pem(root),
         bind_secret: SECRET,
@@ -306,6 +308,10 @@ fn material_must_be_valid_and_match_the_configuration() {
             ..material("root")
         },
         Material {
+            password: "unsafe\0".into(),
+            ..material("root")
+        },
+        Material {
             roots_pem: vec![],
             ..material("root")
         },
@@ -408,4 +414,56 @@ fn active_directory_attributes_survive_the_wire() {
     // The disabled account never reaches a password check.
     assert!(sign_in(&federation, &mut client, "carol", "synthetic").is_err());
     assert!(!server.drain().iter().any(|l| l.contains("bind CN=carol")));
+}
+
+#[test]
+fn matching_secret_handles_do_not_authorize_another_directory_or_realm() {
+    let server = Server::start(script(vec![person("alice")]));
+    let mut client = connector(&server);
+    let config = Config::standard(settings()).unwrap();
+    let dn = "uid=alice,ou=people,dc=example,dc=invalid";
+    let query = Query {
+        base: &config.settings.base_dn,
+        filter: "(uid=alice)".into(),
+        attributes: &["uid"],
+        limit: 2,
+    };
+    let other = Uuid::from_u128(99);
+    for changed in [
+        Settings {
+            realm: other,
+            ..settings()
+        },
+        Settings {
+            id: other,
+            ..settings()
+        },
+    ] {
+        let wrong = Config::standard(changed).unwrap();
+        assert!(client.connect(&wrong).is_err());
+        assert!(client.verify_password(&wrong, dn, "synthetic").is_err());
+        client.connect(&config).unwrap();
+        assert!(client.search(&wrong, &query).is_err());
+        assert!(client.search(&config, &query).is_err());
+    }
+    let renamed = Config::standard(Settings {
+        bind_dn: "cn=other,dc=example,dc=invalid".into(),
+        ..settings()
+    })
+    .unwrap();
+    client.connect(&config).unwrap();
+    assert!(client.search(&renamed, &query).is_err());
+    client.connect(&config).unwrap();
+    let outside = Query {
+        base: "dc=example,dc=invalid",
+        filter: query.filter.clone(),
+        ..query
+    };
+    assert!(client.search(&config, &outside).is_err());
+    assert!(client
+        .verify_password(&config, READER, "reader-pw")
+        .is_err());
+    assert!(server.drain().is_empty());
+    client.connect(&config).unwrap();
+    assert!(client.search(&config, &query).is_ok());
 }
