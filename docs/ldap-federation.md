@@ -1,10 +1,13 @@
 # LDAP and Active Directory federation (#222, #223)
 
 [`Federation`](../crates/iam-core/src/federation/ldap.rs) decides which
-directory entries become local accounts and who may sign in. It opens no
-connection. A trusted `Client` must supply TLS, LDAP and secret handling. All
-tests use an in-memory directory, so a real TLS handshake, bind and server
-have not been exercised.
+directory entries become local accounts and who may sign in.
+[`Connector`](../crates/iam-core/src/federation/ldap/client.rs) is the network
+client behind it. No server route uses either one yet.
+
+The client is tested over real sockets and real TLS, but only against a
+synthetic LDAP server written for these tests. OpenLDAP, Samba and Microsoft
+Active Directory have not been tested.
 
 ## Connection rules
 
@@ -17,6 +20,35 @@ the exchange ends before a search or password is sent.
 The client must refuse referrals and downgrade, bound time and size, and check
 the user's password on a separate connection. An empty password is rejected
 first, because LDAP servers treat it as an anonymous bind that succeeds.
+
+## The network client
+
+`Connector` uses ldap3 0.12.1 and rustls 0.23.49 with the ring provider. The
+caller resolves the trust anchor and bind secret for the realm and passes them
+in with their references, which must match the configuration.
+
+- Only the supplied root certificates are trusted, never the system store. The
+  chain, validity dates and host name are checked on every connection, and no
+  option turns this off.
+- Revocation lists and OCSP are not checked. Replace the trust anchor to
+  withdraw trust in a compromised certificate.
+- With StartTLS nothing but the upgrade request is sent in plaintext, and
+  anything the server sent early is discarded. Prefer LDAPS, because the
+  unencrypted first exchange can be blocked by an attacker.
+- Results are read in pages. An error on any page, a referral, too many entries
+  or a missing paging control makes the run fail. The server must support the
+  paged results control (RFC 2696).
+- One time limit covers each connection, search or password check as a whole.
+- ldap3 panics on some malformed replies. The client contains the panic and
+  reports a failure, but the panic message can put directory data in standard
+  error, so treat that output as sensitive.
+- ldap3 does not limit the size of a single reply. A hostile directory could
+  use memory until the time limit ends, so keep the limit short.
+- Calls block. Run them on a blocking thread in an async service. Use `pinned`
+  to connect to an approved address instead of resolving the host name.
+
+The ring provider has no post-quantum key exchange, for which rustls marks it
+as deprecated. It is kept because the database client already uses it.
 
 ## Synchronization
 
@@ -63,11 +95,17 @@ directly inside the domain, and the bind, base and group names must use its
 | Large memberships | A ranged `memberOf` result stops the run |
 | Kerberos, NTLM and certificate sign-in | Not supported |
 
+Use an organizational unit as the base. A search from the domain root returns
+referrals to other partitions, which stop the run.
+
 Give the bind account read access to the listed attributes and nothing else.
 
 Run `cargo test --locked -p iam-core --lib federation::ldap` and
 `cargo test --locked -p iam-core --lib federation::active_directory`. The tests
 cover configuration, TLS evidence, filter escaping, name comparison, mapping,
-deprovisioning, outage, recovery, competing runs and account status. Before
-runtime use, approve an LDAP client dependency, test it against a disposable
-directory with valid and invalid certificates, and obtain human security review.
+deprovisioning, outage, recovery, competing runs and account status. The client
+tests need the `openssl` command to make short-lived certificates. They cover
+LDAPS, StartTLS refusal and injection, an unknown issuer, a wrong host name, an
+expired certificate, wrong passwords, paging, partial results, malformed
+replies and timeouts. Before runtime use, test the client against a disposable
+OpenLDAP server and domain controller, and obtain human security review.
