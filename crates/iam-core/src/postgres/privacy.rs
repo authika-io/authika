@@ -1,0 +1,764 @@
+//! Personal data export, erasure and retention for one realm.
+//! The caller authenticates the operator and verifies their duties. Synthetic
+//! schema only, see examples/privacy/retention.sql.
+use super::{RealmRepository, RealmScope};
+use crate::organization::RealmUser;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PrivacyError {
+    /// Missing duty, foreign realm or a release by the person who placed the hold.
+    Denied,
+    InvalidPolicy,
+    /// Missing row or a state that does not permit the change.
+    Unavailable,
+    Held,
+    /// A table references personal data but this module does not know it.
+    UnknownData,
+    Internal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Duty {
+    /// Export data, request erasure and set policy.
+    Requests,
+    /// Place and release retention holds.
+    Holds,
+}
+
+/// Verified operator in one realm. One person needs separate assignments per duty.
+#[derive(Clone, Copy)]
+pub struct Operator {
+    pub realm: Uuid,
+    pub id: Uuid,
+    pub duty: Duty,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    pub sessions: u64,
+    pub accounts: u64,
+}
+
+fn internal(_: sqlx::Error) -> PrivacyError {
+    PrivacyError::Internal
+}
+
+fn authorize(scope: RealmScope, operator: Operator, duty: Duty) -> Result<Uuid, PrivacyError> {
+    if operator.realm != scope.0 || operator.id.is_nil() || operator.duty != duty {
+        return Err(PrivacyError::Denied);
+    }
+    Ok(operator.id)
+}
+
+fn subject(scope: RealmScope, user: RealmUser) -> Result<Uuid, PrivacyError> {
+    scope.user_id(user).map_err(|_| PrivacyError::Denied)
+}
+
+/// New tables that reference a user or session must be added to the export,
+/// the erasure and docs/privacy.md before this check passes again.
+async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<(), PrivacyError> {
+    let unknown: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_constraint
+         WHERE contype='f' AND confrelid IN ('users'::regclass,'auth_sessions'::regclass)
+         AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass))",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(internal)?;
+    if unknown {
+        return Err(PrivacyError::UnknownData);
+    }
+    Ok(())
+}
+
+/// Callers hold row locks on these users, so a competing hold is either visible
+/// here or waits until the account is gone.
+async fn erase(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: RealmScope,
+    users: &[Uuid],
+) -> Result<Removed, PrivacyError> {
+    let sessions = sqlx::query("DELETE FROM auth_sessions WHERE realm_id=$1 AND user_id=ANY($2)")
+        .bind(scope.0)
+        .bind(users)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+    sqlx::query("DELETE FROM privacy_erasures WHERE realm_id=$1 AND user_id=ANY($2)")
+        .bind(scope.0)
+        .bind(users)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?;
+    let accounts = sqlx::query("DELETE FROM users WHERE realm_id=$1 AND id=ANY($2)")
+        .bind(scope.0)
+        .bind(users)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+    sqlx::query(
+        "INSERT INTO privacy_tombstones(realm_id,user_id)
+         SELECT $1,unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(scope.0)
+    .bind(users)
+    .execute(&mut **tx)
+    .await
+    .map_err(internal)?;
+    Ok(Removed { sessions, accounts })
+}
+
+impl RealmRepository {
+    pub async fn set_retention(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        session_days: u16,
+        grace_days: u16,
+    ) -> Result<(), PrivacyError> {
+        authorize(scope, operator, Duty::Requests)?;
+        if !(1..=3650).contains(&session_days) || !(1..=30).contains(&grace_days) {
+            return Err(PrivacyError::InvalidPolicy);
+        }
+        sqlx::query(
+            "INSERT INTO privacy_policies(realm_id,session_days,grace_days) VALUES ($1,$2,$3)
+             ON CONFLICT (realm_id) DO UPDATE
+             SET session_days=excluded.session_days, grace_days=excluded.grace_days",
+        )
+        .bind(scope.0)
+        .bind(i32::from(session_days))
+        .bind(i32::from(grace_days))
+        .execute(&self.pool)
+        .await
+        .map_err(internal)?;
+        Ok(())
+    }
+
+    /// One JSON document from a single snapshot. Whole rows keep new columns
+    /// included. Deliver it only to the verified subject and never log it.
+    pub async fn export_user(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        user: RealmUser,
+    ) -> Result<String, PrivacyError> {
+        authorize(scope, operator, Duty::Requests)?;
+        let user = subject(scope, user)?;
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        known_data_only(&mut tx).await?;
+        let document: Option<String> = sqlx::query_scalar(
+            "SELECT jsonb_build_object(
+                'format', 1,
+                'account', to_jsonb(u),
+                'sessions', coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.issued_at, s.session_id)
+                    FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id), '[]'),
+                'erasure', (SELECT jsonb_build_object('requested_at', e.requested_at, 'due_at', e.due_at)
+                    FROM privacy_erasures e WHERE e.realm_id=u.realm_id AND e.user_id=u.id)
+             )::text FROM users u WHERE u.realm_id=$1 AND u.id=$2",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal)?;
+        document.ok_or(PrivacyError::Unavailable)
+    }
+
+    /// Requires a disabled account, which already revoked its sessions. A repeat
+    /// keeps the first deadline.
+    pub async fn request_erasure(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        user: RealmUser,
+    ) -> Result<(), PrivacyError> {
+        let actor = authorize(scope, operator, Duty::Requests)?;
+        let user = subject(scope, user)?;
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let disabled: Option<bool> = sqlx::query_scalar(
+            "SELECT state='disabled' FROM users WHERE realm_id=$1 AND id=$2 FOR UPDATE",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if disabled != Some(true) {
+            return Err(PrivacyError::Unavailable);
+        }
+        sqlx::query(
+            "INSERT INTO privacy_erasures(realm_id,user_id,requested_by,due_at)
+             SELECT realm_id,$2,$3,clock_timestamp()+grace_days*interval '1 day'
+             FROM privacy_policies WHERE realm_id=$1 ON CONFLICT DO NOTHING",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+        let recorded: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM privacy_erasures WHERE realm_id=$1 AND user_id=$2)",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if !recorded {
+            return Err(PrivacyError::InvalidPolicy);
+        }
+        tx.commit().await.map_err(internal)
+    }
+
+    pub async fn place_hold(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        user: RealmUser,
+        hold: Uuid,
+    ) -> Result<(), PrivacyError> {
+        let actor = authorize(scope, operator, Duty::Holds)?;
+        let user = subject(scope, user)?;
+        if hold.is_nil() {
+            return Err(PrivacyError::Unavailable);
+        }
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let present: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE realm_id=$1 AND id=$2 FOR UPDATE")
+                .bind(scope.0)
+                .bind(user)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+        if present.is_none() {
+            return Err(PrivacyError::Unavailable);
+        }
+        let result = sqlx::query(
+            "INSERT INTO privacy_holds(realm_id,hold_id,user_id,placed_by)
+             VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+        )
+        .bind(scope.0)
+        .bind(hold)
+        .bind(user)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if result.rows_affected() != 1 {
+            return Err(PrivacyError::Unavailable);
+        }
+        tx.commit().await.map_err(internal)
+    }
+
+    /// A second holds operator must release. Releases cannot be undone or repeated.
+    pub async fn release_hold(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        hold: Uuid,
+    ) -> Result<(), PrivacyError> {
+        let actor = authorize(scope, operator, Duty::Holds)?;
+        let placed_by: Option<Uuid> = sqlx::query_scalar(
+            "SELECT placed_by FROM privacy_holds
+             WHERE realm_id=$1 AND hold_id=$2 AND released_at IS NULL",
+        )
+        .bind(scope.0)
+        .bind(hold)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal)?;
+        if placed_by.ok_or(PrivacyError::Unavailable)? == actor {
+            return Err(PrivacyError::Denied);
+        }
+        let result = sqlx::query(
+            "UPDATE privacy_holds SET released_by=$3, released_at=clock_timestamp()
+             WHERE realm_id=$1 AND hold_id=$2 AND released_at IS NULL AND placed_by<>$3",
+        )
+        .bind(scope.0)
+        .bind(hold)
+        .bind(actor)
+        .execute(&self.pool)
+        .await
+        .map_err(internal)?;
+        if result.rows_affected() != 1 {
+            return Err(PrivacyError::Unavailable);
+        }
+        Ok(())
+    }
+
+    /// Scheduler entry point. Each call is one transaction over at most `limit`
+    /// accounts per step, so a failed run changes nothing and can be repeated.
+    /// Competing workers skip each other's locked accounts.
+    pub async fn enforce_retention(
+        &self,
+        scope: RealmScope,
+        limit: u16,
+    ) -> Result<Removed, PrivacyError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(PrivacyError::InvalidPolicy);
+        }
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        known_data_only(&mut tx).await?;
+        let days: Option<i32> =
+            sqlx::query_scalar("SELECT session_days FROM privacy_policies WHERE realm_id=$1")
+                .bind(scope.0)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+        // Without a configured policy nothing may be removed.
+        let days = days.ok_or(PrivacyError::InvalidPolicy)?;
+        let stale: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT u.id FROM users u WHERE u.realm_id=$1
+             AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=u.realm_id
+                             AND h.user_id=u.id AND h.released_at IS NULL)
+             AND EXISTS (SELECT 1 FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id
+                         AND s.expires_at + $2*interval '1 day' <= statement_timestamp())
+             ORDER BY u.id LIMIT $3 FOR UPDATE OF u SKIP LOCKED",
+        )
+        .bind(scope.0)
+        .bind(days)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+        // Recheck holds in a new statement now that the accounts are locked.
+        let sessions = sqlx::query(
+            "DELETE FROM auth_sessions s WHERE s.realm_id=$1 AND s.user_id=ANY($2)
+             AND s.expires_at + $3*interval '1 day' <= statement_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=s.realm_id
+                             AND h.user_id=s.user_id AND h.released_at IS NULL)",
+        )
+        .bind(scope.0)
+        .bind(&stale)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+        let due: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT u.id FROM users u JOIN privacy_erasures e ON e.realm_id=u.realm_id AND e.user_id=u.id
+             WHERE u.realm_id=$1 AND u.state='disabled' AND e.due_at <= statement_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=u.realm_id
+                             AND h.user_id=u.id AND h.released_at IS NULL)
+             ORDER BY u.id LIMIT $2 FOR UPDATE OF u SKIP LOCKED",
+        )
+        .bind(scope.0)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+        let free: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM unnest($2::uuid[]) AS id WHERE NOT EXISTS
+             (SELECT 1 FROM privacy_holds h WHERE h.realm_id=$1 AND h.user_id=id
+              AND h.released_at IS NULL)",
+        )
+        .bind(scope.0)
+        .bind(&due)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+        let erased = erase(&mut tx, scope, &free).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(Removed {
+            sessions: sessions + erased.sessions,
+            accounts: erased.accounts,
+        })
+    }
+
+    /// Opaque identifiers to keep outside this database's backups.
+    pub async fn erased_users(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+    ) -> Result<Vec<Uuid>, PrivacyError> {
+        authorize(scope, operator, Duty::Requests)?;
+        sqlx::query_scalar(
+            "SELECT user_id FROM privacy_tombstones WHERE realm_id=$1 ORDER BY user_id",
+        )
+        .bind(scope.0)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal)
+    }
+
+    /// After a restore, repeat an erasure that the backup predates. An active
+    /// hold still blocks. Returns false if the account is already absent.
+    pub async fn reapply_erasure(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        user: RealmUser,
+    ) -> Result<bool, PrivacyError> {
+        authorize(scope, operator, Duty::Requests)?;
+        let user = subject(scope, user)?;
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        known_data_only(&mut tx).await?;
+        sqlx::query("SELECT 1 FROM users WHERE realm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(scope.0)
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let held: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM privacy_holds
+             WHERE realm_id=$1 AND user_id=$2 AND released_at IS NULL)",
+        )
+        .bind(scope.0)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if held {
+            return Err(PrivacyError::Held);
+        }
+        let removed = erase(&mut tx, scope, &[user]).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(removed.accounts == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::sessions::SessionTarget;
+    use super::*;
+    use crate::realm::RealmSlug;
+
+    struct Fixture {
+        repo: RealmRepository,
+        second: RealmRepository,
+        scope: RealmScope,
+        other: RealmScope,
+        user: Uuid,
+        requests: Operator,
+        holds: Operator,
+        releases: Operator,
+    }
+
+    impl Fixture {
+        fn person(&self) -> RealmUser {
+            self.scope.subject(self.user)
+        }
+
+        async fn sql(&self, statement: &'static str) {
+            sqlx::query(statement)
+                .bind(self.scope.0)
+                .bind(self.user)
+                .execute(&self.repo.pool)
+                .await
+                .unwrap();
+        }
+
+        async fn count(&self, scope: RealmScope) -> (i64, i64) {
+            sqlx::query_as(
+                "SELECT (SELECT count(*) FROM users WHERE realm_id=$1 AND id=$2),
+                        (SELECT count(*) FROM auth_sessions WHERE realm_id=$1 AND user_id=$2)",
+            )
+            .bind(scope.0)
+            .bind(self.user)
+            .fetch_one(&self.repo.pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    // Two realms reuse the same user, client and session identifiers.
+    async fn fixture() -> Fixture {
+        let options: sqlx::postgres::PgConnectOptions = std::env::var("AUTHIKA_TEST_DATABASE_URL")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let repo = super::super::tests::local_repo(options.clone()).await;
+        let second = super::super::tests::local_repo(options).await;
+        let scope = RealmScope::fixture(Uuid::new_v4()).unwrap();
+        let other = RealmScope::fixture(Uuid::new_v4()).unwrap();
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        for tenant in [scope, other] {
+            repo.create(tenant.0, &RealmSlug::parse(&tenant.0.to_string()).unwrap())
+                .await
+                .unwrap();
+            repo.create_user(tenant, tenant.subject(user), "synthetic")
+                .await
+                .unwrap();
+            repo.register_client(tenant, tenant.public("web"), "https://web.example.test/cb")
+                .await
+                .unwrap();
+            repo.issue_session(
+                tenant,
+                SessionTarget {
+                    realm: tenant.0,
+                    session,
+                    subject: tenant.subject(user),
+                    client: tenant.public("web"),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let operator = |duty| Operator {
+            realm: scope.0,
+            id: Uuid::new_v4(),
+            duty,
+        };
+        Fixture {
+            repo,
+            second,
+            scope,
+            other,
+            user,
+            requests: operator(Duty::Requests),
+            holds: operator(Duty::Holds),
+            releases: operator(Duty::Holds),
+        }
+    }
+
+    const DUE: &str = "UPDATE privacy_erasures SET requested_at=now()-interval '2 days',
+        due_at=now()-interval '1 second' WHERE realm_id=$1 AND user_id=$2";
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn export_is_scoped_and_complete() {
+        let f = fixture().await;
+        let (repo, scope) = (&f.repo, f.scope);
+        let document = repo
+            .export_user(scope, f.requests, f.person())
+            .await
+            .unwrap();
+        let expected: bool = sqlx::query_scalar(
+            "SELECT ($3::jsonb->'account') = (SELECT to_jsonb(u) FROM users u WHERE realm_id=$1 AND id=$2)
+             AND ($3::jsonb->'sessions'->0) = (SELECT to_jsonb(s) FROM auth_sessions s WHERE realm_id=$1 AND user_id=$2)
+             AND jsonb_array_length($3::jsonb->'sessions') = 1",
+        )
+        .bind(scope.0)
+        .bind(f.user)
+        .bind(&document)
+        .fetch_one(&repo.pool)
+        .await
+        .unwrap();
+        assert!(expected);
+        assert!(!document.contains(&f.other.0.to_string()));
+        let foreign = Operator {
+            realm: f.other.0,
+            ..f.requests
+        };
+        for (operator, user) in [
+            (f.holds, f.person()),
+            (foreign, f.person()),
+            (f.requests, f.other.subject(f.user)),
+        ] {
+            assert_eq!(
+                repo.export_user(scope, operator, user).await,
+                Err(PrivacyError::Denied)
+            );
+        }
+        assert_eq!(
+            repo.export_user(scope, f.requests, scope.subject(Uuid::new_v4()))
+                .await,
+            Err(PrivacyError::Unavailable)
+        );
+        // A table this module does not know must stop exports and deletion.
+        let mut tx = f.second.pool.begin().await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE privacy_unknown (realm_id uuid, user_id uuid,
+             FOREIGN KEY (realm_id,user_id) REFERENCES users(realm_id,id) ON DELETE CASCADE)",
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            known_data_only(&mut tx).await,
+            Err(PrivacyError::UnknownData)
+        );
+        tx.rollback().await.unwrap();
+        repo.pool.close().await;
+        assert_eq!(
+            repo.export_user(scope, f.requests, f.person()).await,
+            Err(PrivacyError::Internal)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn erasure_waits_for_deadline_and_holds() {
+        let f = fixture().await;
+        let (repo, scope, user) = (&f.repo, f.scope, f.person());
+        // Nothing may be deleted before a policy, disablement and deadline exist.
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Err(PrivacyError::InvalidPolicy)
+        );
+        for (sessions, grace) in [(0, 1), (3651, 1), (1, 0), (1, 31)] {
+            assert_eq!(
+                repo.set_retention(scope, f.requests, sessions, grace).await,
+                Err(PrivacyError::InvalidPolicy)
+            );
+        }
+        assert_eq!(
+            repo.set_retention(scope, f.holds, 30, 7).await,
+            Err(PrivacyError::Denied)
+        );
+        assert_eq!(
+            repo.request_erasure(scope, f.requests, user).await,
+            Err(PrivacyError::Unavailable)
+        );
+        assert!(repo.disable_user(scope, user).await.unwrap());
+        assert_eq!(
+            repo.request_erasure(scope, f.requests, user).await,
+            Err(PrivacyError::InvalidPolicy)
+        );
+        repo.set_retention(scope, f.requests, 30, 7).await.unwrap();
+        repo.request_erasure(scope, f.requests, user).await.unwrap();
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed::default())
+        );
+        f.sql(DUE).await;
+        // A repeated request keeps the elapsed deadline.
+        repo.request_erasure(scope, f.requests, user).await.unwrap();
+
+        let hold = Uuid::new_v4();
+        assert_eq!(
+            repo.place_hold(scope, f.requests, user, hold).await,
+            Err(PrivacyError::Denied)
+        );
+        repo.place_hold(scope, f.holds, user, hold).await.unwrap();
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed::default())
+        );
+        assert_eq!(
+            repo.reapply_erasure(scope, f.requests, user).await,
+            Err(PrivacyError::Held)
+        );
+        for (operator, error) in [
+            (f.holds, PrivacyError::Denied),
+            (f.requests, PrivacyError::Denied),
+            (
+                Operator {
+                    realm: f.other.0,
+                    ..f.releases
+                },
+                PrivacyError::Denied,
+            ),
+        ] {
+            assert_eq!(repo.release_hold(scope, operator, hold).await, Err(error));
+        }
+        assert_eq!(f.count(scope).await, (1, 1));
+        repo.release_hold(scope, f.releases, hold).await.unwrap();
+        assert_eq!(
+            repo.release_hold(scope, f.releases, hold).await,
+            Err(PrivacyError::Unavailable)
+        );
+
+        // Fail the last write of a run. Earlier deletions must roll back so the
+        // scheduler can repeat the same call.
+        let name = format!("fail_{}", f.user.simple());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE privacy_tombstones ADD CONSTRAINT {name} CHECK (user_id <> '{}') NOT VALID",
+            f.user
+        )))
+        .execute(&f.second.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Err(PrivacyError::Internal)
+        );
+        assert_eq!(f.count(scope).await, (1, 1));
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE privacy_tombstones DROP CONSTRAINT {name}"
+        )))
+        .execute(&f.second.pool)
+        .await
+        .unwrap();
+
+        // Two schedulers may overlap. Exactly one removes the account.
+        let (a, b) = tokio::join!(
+            repo.enforce_retention(scope, 10),
+            f.second.enforce_retention(scope, 10)
+        );
+        assert_eq!(a.unwrap().accounts + b.unwrap().accounts, 1);
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed::default())
+        );
+        assert_eq!(f.count(scope).await, (0, 0));
+        assert_eq!(f.count(f.other).await, (1, 1));
+        assert_eq!(repo.erased_users(scope, f.requests).await, Ok(vec![f.user]));
+        assert_eq!(
+            repo.place_hold(scope, f.holds, user, Uuid::new_v4()).await,
+            Err(PrivacyError::Unavailable)
+        );
+        assert!(repo.create_user(scope, user, "returned").await.is_err());
+        assert_eq!(
+            repo.reapply_erasure(scope, f.requests, user).await,
+            Ok(false)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn expired_sessions_and_failed_runs() {
+        let f = fixture().await;
+        let (repo, scope) = (&f.repo, f.scope);
+        repo.set_retention(scope, f.requests, 30, 1).await.unwrap();
+        f.sql(
+            "INSERT INTO auth_sessions(realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at)
+             SELECT $1,gen_random_uuid(),$2,'web',now()-age,now()-age,300,now()-age+interval '1 hour'
+             FROM unnest(ARRAY[interval '29 days',interval '31 days',interval '90 days']) AS age",
+        )
+        .await;
+        let hold = Uuid::new_v4();
+        repo.place_hold(scope, f.holds, f.person(), hold)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed::default())
+        );
+        repo.release_hold(scope, f.releases, hold).await.unwrap();
+
+        // A locked account is skipped instead of blocking the whole realm.
+        let mut lock = f.second.pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE realm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(scope.0)
+            .bind(f.user)
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed::default())
+        );
+        lock.rollback().await.unwrap();
+        assert_eq!(f.count(scope).await, (1, 4));
+        assert_eq!(
+            repo.enforce_retention(scope, 10).await,
+            Ok(Removed {
+                sessions: 2,
+                accounts: 0
+            })
+        );
+        assert_eq!(f.count(scope).await, (1, 2));
+        assert_eq!(f.count(f.other).await, (1, 1));
+        for limit in [0, 1001] {
+            assert_eq!(
+                repo.enforce_retention(scope, limit).await,
+                Err(PrivacyError::InvalidPolicy)
+            );
+        }
+
+        // Simulate a restore that predates an erasure recorded elsewhere.
+        assert_eq!(
+            repo.reapply_erasure(scope, f.requests, f.person()).await,
+            Ok(true)
+        );
+        assert_eq!(f.count(scope).await, (0, 0));
+        assert_eq!(f.count(f.other).await, (1, 1));
+    }
+}

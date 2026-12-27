@@ -7,6 +7,7 @@ pub mod confidential;
 mod consistency;
 pub mod grants;
 pub mod pool;
+pub mod privacy;
 pub mod sessions;
 pub mod users;
 use crate::organization::RealmUser;
