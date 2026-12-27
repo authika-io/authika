@@ -89,14 +89,17 @@ jobs:
           METRICS: rancher/mirrored-metrics-server:v0.8.0@sha256:89258156d0e9af60403eafd44da9676fd66f600c7934d468ccc17e42b199aee2
           NODE: kindest/node:v1.33.4@sha256:25a6018e48dfcaee478f4a59af81157a437f15e6e140bf103f85a2e7cd0cbbf2
         run: |
+          set -euo pipefail
           docker build -q -t authika-server:one .
           docker tag authika-server:one authika-server:two
           docker build -q -t authika-operator:rehearsal deploy/operator
           docker pull -q "$POSTGRES" && docker tag "$POSTGRES" postgres:rehearsal
           docker pull -q "$METRICS" && docker tag "$METRICS" rancher/mirrored-metrics-server:v0.8.0
           kind create cluster --name authika --image "$NODE" --wait 120s
-          kind load docker-image --name authika authika-server:one authika-server:two \
-            authika-operator:rehearsal postgres:rehearsal rancher/mirrored-metrics-server:v0.8.0
+          # kind load imports all platforms, but Docker pulls only this one.
+          docker save authika-server:one authika-server:two authika-operator:rehearsal \
+            postgres:rehearsal rancher/mirrored-metrics-server:v0.8.0 |
+            docker exec -i authika-control-plane ctr -n k8s.io images import --platform linux/amd64 -
           kubectl --context kind-authika apply -f tests/fixtures/metrics-server.yaml
           kubectl --context kind-authika -n kube-system rollout status deployment/metrics-server --timeout=120s
       - run: python3 -B tests/helm.py Install
