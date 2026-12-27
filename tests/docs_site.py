@@ -123,7 +123,7 @@ class Versions(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve() / "source"
         self.output = self.root.parent / "site"
-        subprocess.run(["git", "clone", "--quiet", str(site.ROOT), str(self.root)], check=True)
+        subprocess.run(["git", "clone", "--quiet", "--no-tags", str(site.ROOT), str(self.root)], check=True)
 
     def git(self, *command):
         identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test"]
