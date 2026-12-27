@@ -12,7 +12,7 @@ ring = "=0.17.14"
 sha2 = "=0.10.9"
 uuid = { version = "=1.29.3", features = ["v4"] }
 # LTS line with security backports. Keep optional proposals and tooling off.
-wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [dev-dependencies]
 wat = "=1.254.2"
