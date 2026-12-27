@@ -36,6 +36,7 @@ no login. This guide prepares and tests the surrounding setup. The
    this after migrations that add tables.
    For [scheduled retention](privacy.md), create its login and run
    `psql -v retention=authika_retention -f deploy/postgres/retention-role.sql`.
+   Repeat it if you install the demo account tables later.
 4. Start the server with a read-only root, no capabilities and resource limits.
 
 ```sh

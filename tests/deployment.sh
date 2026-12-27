@@ -142,6 +142,18 @@ test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms
 test "$(owner -At -c "SELECT string_agg(r.slug||' '||u.login, ',' ORDER BY r.slug,u.login) FROM users u JOIN realms r ON r.id=u.realm_id")" = 'east held,west due,west held'
 test "$(owner -At -c 'SELECT count(*) FROM auth_sessions')" = 3
 test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms":1,"sessions":0,"accounts":0,"failed":[]}'
+# The demo profiles add a table that erasure must reach with the same role.
+owner < examples/authentication/accounts.sql
+owner -v retention=authika_retention < deploy/postgres/retention-role.sql
+owner <<'SQL'
+INSERT INTO demo_accounts(realm_id,user_id,destination,minimum,hashes)
+SELECT realm_id, id, '80000000-0000-4000-8000-000000000008', 16, ARRAY['synthetic'] FROM users WHERE login='due';
+INSERT INTO privacy_schedulers(realm_id,operator_id,assigned_by) VALUES
+    ('80000000-0000-4000-8000-000000000002','80000000-0000-4000-8000-000000000007','80000000-0000-4000-8000-000000000005');
+SQL
+test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms":2,"sessions":1,"accounts":1,"failed":[]}'
+test "$(owner -At -c 'SELECT count(*) FROM demo_accounts')" = 0
+owner -c "DELETE FROM privacy_schedulers WHERE realm_id='80000000-0000-4000-8000-000000000002'"
 owner -c 'DELETE FROM privacy_policies'
 if retention authika_retention "$sweeper" > "$work/log" 2>&1; then echo 'Retention without a policy passed' >&2; exit 1; fi
 grep -q '"failed":\["80000000-0000-4000-8000-000000000001"\]' "$work/log"
