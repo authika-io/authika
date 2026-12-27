@@ -7,6 +7,7 @@ mod error;
 mod lifecycle;
 mod listener;
 mod metrics;
+mod retention;
 mod trace;
 
 use admission::Admission;
@@ -54,6 +55,12 @@ fn service(probe: Readiness, state: Lifecycle, gate: Admission, tracer: Tracer) 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = config::Config::load()?;
+    let mut arguments = std::env::args_os().skip(1);
+    match (arguments.next(), arguments.next()) {
+        (None, _) => {}
+        (Some(name), None) if name == "retention" => return Ok(retention::run(settings).await?),
+        _ => return Err("Expected no argument or retention".into()),
+    }
     let state = Lifecycle::new(var_os("AUTHIKA_DRAIN_SECONDS"))?;
     let gate = Admission::new(var_os("AUTHIKA_MAX_IN_FLIGHT"))?;
     let tracing = trace::settings(

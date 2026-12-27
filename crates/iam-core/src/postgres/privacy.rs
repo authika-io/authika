@@ -1,6 +1,6 @@
 //! Personal data export, erasure and retention for one realm.
-//! The caller authenticates the operator and verifies their duties. Synthetic
-//! schema only, see examples/privacy/retention.sql.
+//! The caller authenticates the operator and verifies their duties. Needs
+//! migration 0005.
 use super::{RealmRepository, RealmScope};
 use crate::organization::RealmUser;
 use sqlx::{Postgres, Transaction};
@@ -41,6 +41,15 @@ pub struct Operator {
 pub struct Removed {
     pub sessions: u64,
     pub accounts: u64,
+}
+
+/// Result of one scheduled run over all assigned realms.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Sweep {
+    pub realms: usize,
+    pub removed: Removed,
+    /// Realms that stopped with an error. The other realms were still handled.
+    pub failed: Vec<Uuid>,
 }
 
 fn internal(_: sqlx::Error) -> PrivacyError {
@@ -378,6 +387,108 @@ impl RealmRepository {
             }
         }
         Ok(())
+    }
+
+    /// Names the standing operator of the scheduled run, or revokes it with
+    /// None. The person who assigns cannot be the operator.
+    pub async fn assign_scheduler(
+        &self,
+        scope: RealmScope,
+        operator: Operator,
+        scheduler: Option<Uuid>,
+    ) -> Result<(), PrivacyError> {
+        let assigner = authorize(scope, operator, Duty::Requests)?;
+        let query = match scheduler {
+            None => sqlx::query("DELETE FROM privacy_schedulers WHERE realm_id=$1").bind(scope.0),
+            Some(id) if id.is_nil() || id == assigner => return Err(PrivacyError::Denied),
+            Some(id) => sqlx::query(
+                "INSERT INTO privacy_schedulers(realm_id,operator_id,assigned_by) VALUES ($1,$2,$3)
+                 ON CONFLICT (realm_id) DO UPDATE SET operator_id=excluded.operator_id,
+                 assigned_by=excluded.assigned_by, assigned_at=clock_timestamp()",
+            )
+            .bind(scope.0)
+            .bind(id)
+            .bind(assigner),
+        };
+        query.execute(&self.pool).await.map_err(internal)?;
+        Ok(())
+    }
+
+    /// One scheduled run over every realm with an assigned scheduler. Realms
+    /// without one are left alone. Repeat it from an external timer.
+    pub async fn sweep_retention(&self, limit: u16) -> Result<Sweep, PrivacyError> {
+        let realms: Vec<Uuid> =
+            sqlx::query_scalar("SELECT realm_id FROM privacy_schedulers ORDER BY realm_id")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(internal)?;
+        let mut sweep = Sweep {
+            realms: realms.len(),
+            ..Sweep::default()
+        };
+        for realm in realms {
+            // The identifier comes from the assignment table, never from a request.
+            if self
+                .sweep_realm(RealmScope(realm), limit, &mut sweep.removed)
+                .await
+                .is_err()
+            {
+                sweep.failed.push(realm);
+            }
+        }
+        Ok(sweep)
+    }
+
+    /// Repeats batches until the backlog is gone. An internal error retries
+    /// after one, two and four seconds.
+    async fn sweep_realm(
+        &self,
+        scope: RealmScope,
+        limit: u16,
+        total: &mut Removed,
+    ) -> Result<(), PrivacyError> {
+        let mut retries = 0;
+        loop {
+            match self.assigned_batch(scope, limit).await {
+                Ok(None) => return Ok(()),
+                Ok(Some(removed)) => {
+                    retries = 0;
+                    total.sessions += removed.sessions;
+                    total.accounts += removed.accounts;
+                    let limit = u64::from(limit);
+                    if removed.accounts < limit && removed.sessions < limit {
+                        return Ok(());
+                    }
+                }
+                Err(PrivacyError::Internal) if retries < 3 => {
+                    tokio::time::sleep(std::time::Duration::from_secs(1 << retries)).await;
+                    retries += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// None means that the assignment was revoked since the run started.
+    async fn assigned_batch(
+        &self,
+        scope: RealmScope,
+        limit: u16,
+    ) -> Result<Option<Removed>, PrivacyError> {
+        let id: Option<Uuid> =
+            sqlx::query_scalar("SELECT operator_id FROM privacy_schedulers WHERE realm_id=$1")
+                .bind(scope.0)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(internal)?;
+        let Some(id) = id else { return Ok(None) };
+        let operator = Operator {
+            realm: scope.0,
+            id,
+            duty: Duty::Scheduler,
+        };
+        authorize(scope, operator, Duty::Scheduler)?;
+        self.enforce_retention(scope, limit).await.map(Some)
     }
 
     /// Scheduler entry point. Each call is one transaction over at most `limit`
@@ -727,6 +838,66 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(f.count(f.other).await, (1, 1));
+    }
+
+    // Parallel tests share the assignment table, so check only these realms.
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn scheduled_sweep_follows_assignments() {
+        let f = fixture().await;
+        let (repo, scope, machine) = (&f.repo, f.scope, Some(Uuid::new_v4()));
+        for (operator, id) in [
+            (f.holds, machine),
+            (
+                Operator {
+                    realm: f.other.0,
+                    ..f.requests
+                },
+                machine,
+            ),
+            (f.requests, Some(f.requests.id)),
+            (f.requests, Some(Uuid::nil())),
+        ] {
+            assert_eq!(
+                repo.assign_scheduler(scope, operator, id).await,
+                Err(PrivacyError::Denied)
+            );
+        }
+        repo.set_retention(scope, f.requests, 30, 1).await.unwrap();
+        repo.disable_user(scope, f.person()).await.unwrap();
+        repo.request_erasure(scope, f.requests, f.person())
+            .await
+            .unwrap();
+        f.sql(DUE).await;
+        // An overdue erasure alone gives the run no authority.
+        repo.sweep_retention(1).await.unwrap();
+        assert_eq!(f.count(scope).await, (1, 1));
+
+        // A realm without a policy fails alone.
+        let foreign = Operator {
+            realm: f.other.0,
+            ..f.requests
+        };
+        repo.assign_scheduler(f.other, foreign, machine)
+            .await
+            .unwrap();
+        repo.assign_scheduler(scope, f.requests, machine)
+            .await
+            .unwrap();
+        let sweep = repo.sweep_retention(1).await.unwrap();
+        assert!(sweep.failed.contains(&f.other.0) && !sweep.failed.contains(&scope.0));
+        assert!(sweep.realms >= 2 && sweep.removed.accounts >= 1);
+        assert_eq!(f.count(scope).await, (0, 0));
+        assert_eq!(f.count(f.other).await, (1, 1));
+
+        repo.assign_scheduler(f.other, foreign, None).await.unwrap();
+        assert_eq!(repo.assigned_batch(f.other, 1).await, Ok(None));
+        repo.assign_scheduler(scope, f.requests, None)
+            .await
+            .unwrap();
+        assert!(repo.sweep_retention(1).await.is_ok());
+        repo.pool.close().await;
+        assert_eq!(repo.sweep_retention(1).await, Err(PrivacyError::Internal));
     }
 
     #[tokio::test]

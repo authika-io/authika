@@ -45,8 +45,8 @@ This table covers the M0 issues open on 2026-12-27.
 | #290 Point-in-time recovery | Drill to a timestamp with measured loss and time | Merge review |
 | #291 Disaster recovery | [Runbook](security/recovery.md) with fencing and failback drill | Named roles, approved objectives and a witnessed run |
 | #295 Data management | [Inventory and controls](privacy.md) | Legal review |
-| #296 Export and deletion | Scoped export, credential redaction and erasure including demo accounts after restore | Reviewed migration and privacy review |
-| #297 Retention | Expiry, holds, two-person release and safe retries | Service wiring and a reviewed migration |
+| #296 Export and deletion | Scoped export, credential redaction and erasure including demo accounts after restore | Human review of [migration 0005](../migrations/0005_privacy.sql) and privacy review |
+| #297 Retention | Expiry, holds, two-person release, safe retries and a [scheduled command](privacy.md) with its own database role | Human review of migration 0005 and a timer in the deployment manifests |
 
 ## Operations and policies
 

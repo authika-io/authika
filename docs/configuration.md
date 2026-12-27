@@ -21,6 +21,9 @@ checks URL structure only. It does not resolve hosts, authenticate, verify
 TLS connectivity or apply migrations. The health endpoint needs no database.
 Keep the loopback default unless you intend to expose the listener.
 
+The only accepted argument is `retention`, which runs
+[scheduled retention](privacy.md) once instead of starting the listener.
+
 ## Verification
 
 Run `cargo test --locked -p authika-server config::tests` to check fallback,
