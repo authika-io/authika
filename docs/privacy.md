@@ -10,6 +10,8 @@ no public API. Promote that schema through a reviewed migration before use.
 | Data | Purpose | Who can read it | Retention |
 |---|---|---|---|
 | `users` login, ID and state | Identify an account within one realm | Directory and privacy operators of that realm | Until erasure completes |
+| `demo_accounts` destination, verification, revision and proof issue time | Manage account verification and recovery | Account service and scoped privacy operators | Until account erasure |
+| `demo_accounts` password history and proof digest | Verify credentials and recovery attempts | Account service for verification | Replaced or cleared by the account service, removed on erasure |
 | `auth_sessions` times and client | Keep and revoke sign-ins | Session service, privacy operators | Expiry plus the realm's `session_days` |
 | `privacy_erasures` | Track a request and its deadline | Privacy operators | Removed with the account |
 | `privacy_holds` user and operator IDs | Show who stopped or resumed deletion | Holds operators | Kept. Set a period in legal review |
@@ -33,7 +35,12 @@ on every call. The repository then rejects a foreign realm or wrong duty.
 ## Export
 
 `export_user` returns one JSON document from a single snapshot. It contains the
-whole account row, all sessions and any pending erasure. It leaves out holds,
+user identity, all sessions and any pending erasure. The additive `profile`
+field is null when no [demo account](../examples/authentication/accounts.sql)
+exists. Otherwise it includes the destination ID, verification state, revision,
+password length requirement and proof issue time. Explicit fields exclude
+password hashes and proof digests. The registration setting is realm policy.
+Review each schema change before adding new fields. The export omits holds,
 because disclosure can harm an investigation. Tell the requester if policy
 allows. Verify the subject's identity before delivery and never log the document.
 
@@ -42,7 +49,8 @@ allows. Verify the subject's identity before delivery and never log the document
 1. Disable the account. This revokes its sessions.
 2. Call `request_erasure`. The deadline is the realm's grace period of 1 to 30
    days. A repeated request keeps the first deadline.
-3. The scheduler deletes sessions, the request and the account in one
+3. The scheduler deletes the demo profile including its credentials, sessions,
+   the request and the account in one
    transaction and leaves a tombstone. The same user ID cannot be created again.
 
 An active hold blocks both the scheduler and a manual repeat. The login name
@@ -76,16 +84,16 @@ Run it with a separate database role that may delete rows. The normal
 
 ## Unknown tables
 
-Export and deletion stop with `UnknownData` if any other table references users
-or sessions. When you add such a table, extend the export, the erasure, the
+Export and deletion stop with `UnknownData` if any other table references users,
+sessions, erasure requests or demo accounts. When you add such a table, extend the export, the erasure, the
 known list in [the module](../crates/iam-core/src/postgres/privacy.rs) and the
-inventory above. The demo account tables are not covered yet, so these
-functions refuse to run in a database that contains them. Tables without a
+inventory above. Tables without a
 foreign key are invisible to this check and need review by hand.
 
 ## Verification
 
-Run `bash tests/postgres/privacy.sh` with Docker and Rust. Two realms share the
+Run `bash tests/postgres/privacy.sh` with Docker and Rust. The suite runs
+both before and after installing the demo accounts fixture. Two realms share the
 same identifiers. The tests cover foreign and unassigned operators, export
 content, deadlines, holds, self-release, competing schedulers, rollback after a
 failed run, reuse of an erased ID and repeated erasure.
@@ -93,5 +101,4 @@ failed run, reuse of an erased ID and repeated erasure.
 ## Remaining work
 
 Legal review, lawful basis and retention periods, reviewed schema migration,
-service wiring, monitoring and an authorized endpoint, durable audit of privacy operations, client metadata and the demo
-account tables remain open.
+service wiring, monitoring and an authorized endpoint, durable audit of privacy operations and client metadata remain open.

@@ -238,6 +238,60 @@ class Failover(Rehearsal):
                outage_seconds=round(recovery, 2))
 
 
+class SessionPromotion(unittest.TestCase):
+    """#293. Reuse user, client and session identifiers in two independent realms."""
+
+    def test_consumed_versions_and_revocations_survive_promotion(self):
+        with Cluster(replicas=0) as cluster:
+            east, user = cluster.tenant()
+            west, session = uuid.uuid4(), uuid.uuid4()
+            cluster.sql(f"""
+                INSERT INTO realms(id,slug) VALUES ('{west}','{west}');
+                INSERT INTO users(realm_id,id,login) VALUES ('{west}','{user}','synthetic');
+                INSERT INTO public_clients(realm_id,client_id) VALUES ('{west}','web');
+                INSERT INTO auth_sessions
+                    (realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at)
+                SELECT realm_id,'{session}',id,'web',now(),now(),300,now()+interval '1 hour'
+                  FROM users WHERE realm_id IN ('{east}','{west}') AND id='{user}';
+            """)
+
+            def refresh(realm, version, database="b"):
+                return cluster.sql(
+                    f"SELECT change_session('{realm}','{session}','{user}','web',{version},false)",
+                    database)
+
+            def state(realm):
+                # Checking the stored row as well as eligibility distinguishes
+                # a durable denial from a session that was simply lost.
+                return cluster.sql(f"""
+                    SELECT s.version, s.revoked, a.session_id IS NOT NULL
+                      FROM auth_sessions s LEFT JOIN active_sessions a
+                        USING (realm_id, session_id, user_id, client_id)
+                     WHERE s.realm_id='{realm}' AND s.session_id='{session}' AND s.user_id='{user}'
+                """, "b")
+
+            self.assertEqual(refresh(east, 0, "a"), "t")
+            revoke = f"SELECT change_session('{west}','{session}','{user}','web',0,true)"
+            self.assertEqual(cluster.sql(revoke), "t")
+            cluster.kill_database("a")
+            self.assertEqual(cluster.sql("SELECT pg_is_in_recovery()", "b"), "t")
+            cluster.promote("b")
+            self.assertEqual(cluster.sql("SELECT pg_is_in_recovery()", "b"), "f")
+            self.assertEqual(state(east), "1|f|t")
+            self.assertEqual(state(west), "1|t|f")
+            self.assertEqual(refresh(east, 0), "f")
+            self.assertEqual(refresh(west, 1), "f")
+            # Retry a revocation whose result a client might not have received.
+            self.assertEqual(cluster.sql(revoke, "b"), "t")
+            with ThreadPoolExecutor(3) as pool:
+                results = list(pool.map(lambda _: refresh(east, 1), range(3)))
+            self.assertCountEqual(results, ["t", "f", "f"])
+            self.assertEqual(state(east), "2|f|t")
+            self.assertEqual(state(west), "1|t|f")
+            record("session_promotion", realms=2, refresh_winners=results.count("t"),
+                   stale_refresh_accepted=False, revoked_session_active=False)
+
+
 class Regions(Rehearsal):
     """#251. A second region reads and writes across a slow link."""
     delay = 0.02
