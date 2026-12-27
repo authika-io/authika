@@ -50,3 +50,4 @@ jobs:
           cargo test --locked -p iam-core postgres::confidential::tests::rotation_and_audit -- --ignored --exact
           cargo test --locked -p iam-core postgres::accounts::tests::durable_account_lifecycle -- --ignored --exact
           cargo test --locked -p iam-core postgres::grants::tests::concurrent_exchange -- --ignored --exact
+          cargo test --locked -p iam-core --lib postgres::organizations -- --ignored
