@@ -28,18 +28,27 @@ still read workflow changes.
 
 Dependabot only proposes changes. A reviewer reads the release notes, checks the
 lockfile difference and waits for all checks. Never approve an update because the
-version number looks small. The project owner chose
-these rules for main on 2026-12-27.
+version number looks small. The project owner
+reviews and merges them.
 
-- Changes need a pull request. No second approval is required while there is
-  one maintainer.
-- The 13 checks that run on every pull request must pass, for administrators too.
-- Force pushes and deletion are blocked.
+## Rules for main and releases
 
-To apply them, open the repository settings, then Rules, Rulesets, New ruleset
-and Import a ruleset, and choose [main.json](../../.github/rulesets/main.json).
-The file alone enforces nothing. `python3 -B tests/launch.py` fails when the
-required checks differ from the workflows. Import the file again after changes.
+The project owner decided on 2026-12-27 that main stays unprotected before
+version 1. CI still runs the locked commands on every pull request and on main,
+but GitHub does not require them to pass. `tools/supply_chain.py policy` rejects
+unlocked commands.
+
+From version 1 only maintainers may change main and create release tags. An owner
+imports both files under Settings, Rules, Rulesets, New ruleset, Import a ruleset.
+
+- [main-from-v1.json](../../.github/rulesets/main-from-v1.json) blocks everyone
+  else from changing, force-pushing or deleting main.
+- [releases-from-v1.json](../../.github/rulesets/releases-from-v1.json) does the
+  same for tags that start with `v`.
+
+The Maintain and Admin roles are exempt from both. The files enforce nothing until
+imported, and the import is untested. Decide before version 1 whether checks must
+also pass for maintainers.
 
 ## Local audit on 2026-12-27
 

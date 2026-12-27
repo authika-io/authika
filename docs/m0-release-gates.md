@@ -7,7 +7,7 @@
 - [x] Review ADRs with the project owner, accepted on 2026-12-27.
 - [ ] Obtain independent review of the threat model.
 - [x] Enable private vulnerability reporting. GitHub's API confirmed it on 2026-12-27. Delivery to a person is untested.
-- [ ] Protect main with required checks. GitHub reported no protection on 2026-12-27.
+- [x] Decide the rules for main. The owner keeps it unprotected before version 1. See [the decision](../GOVERNANCE.md).
 - [x] Document [local setup](development.md) with an automated prerequisite check.
 - [ ] Review the [release signing plan](release-signing.md). It proposes GitHub artifact attestations.
 

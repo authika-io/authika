@@ -35,9 +35,12 @@ in any version stops the whole build and leaves the live site unchanged.
 2. Start **Publish documentation** on main from the Actions tab.
 3. Open the published address, choose a version and follow a few links.
 
+Do not add GitHub's suggested Jekyll workflow. It publishes a second, unversioned
+site over this one on every push and breaks the workflow policy.
+
 The workflow never starts by itself. Only the deploy job can write, and only
 through the `github-pages` environment. To withdraw the site, unpublish it in
-the same settings page. No public site exists yet.
+the same settings page.
 
 ## Build checks
 

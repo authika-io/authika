@@ -11,14 +11,14 @@ This table covers the M0 issues open on 2026-12-27.
 
 | Issue | Built | Needed before closing |
 |---|---|---|
-| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Closing #50 and #64 |
+| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Closing #64 |
 | #3 ADRs and threat model | ADRs accepted on 2026-12-27, [threat model](security/threat-model.md) and a checked [negative-test matrix](security/controls.md) | None, closed on 2026-12-27 |
 | #4 Community launch | [Roadmap](../ROADMAP.md), [onboarding](../CONTRIBUTING.md), discussions and private reporting enabled | #60 and a contact test with a person who is not a maintainer |
 | #5 Funding | [Eligibility, costs, budget and drafts](../FUNDING.md) with checked links, no applications | None, closed on 2026-12-27 |
-| #50 Dependency updates | Weekly proposals for five ecosystems, ten updates merged on 2026-12-27, locked commands enforced by a test, [importable main rules](security/supply-chain.md) | An owner importing the rules |
+| #50 Dependency updates | Weekly proposals for five ecosystems, reviewed by the owner, and locked commands enforced by a test. [Main stays unprotected before version 1](security/supply-chain.md) by owner decision. | Merge review |
 | #56 Decision records | ADRs 0001 to 0004, each with reviewer, date and decision | None, closed on 2026-12-27 |
-| #60 Governance | [Roles and decision process](../GOVERNANCE.md) | Named maintainers, a conduct contact and a tested channel |
-| #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md) | Pages enabled by an owner and one successful run |
+| #60 Governance | [Named owner, limits, decision process and conduct contact](../GOVERNANCE.md) | A test of the contact channels |
+| #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md). Pages is enabled. | A successful run of the publishing workflow |
 | #62 Name and logo | [Research, open risks and owner decision](brand-review.md) to keep the name until legal advice | None, closed on 2026-12-27 |
 | #63 Funding comparison | [Eight programs compared](../FUNDING.md) on 2026-12-27 | None, closed on 2026-12-27 |
 | #64 Release automation | [Draft workflow](release-signing.md) with an approval gate and bundle checks | A protected `release` environment and one trial run from main |
