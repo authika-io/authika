@@ -1,6 +1,6 @@
 //! Personal data export, erasure and retention for one realm.
 //! The caller authenticates the operator and verifies their duties. Needs
-//! migration 0005.
+//! migrations 0005 and 0006.
 use super::{RealmRepository, RealmScope};
 use crate::organization::RealmUser;
 use sqlx::{Postgres, Transaction};
@@ -77,9 +77,14 @@ async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<bool, Pri
          SELECT id IS NOT NULL, EXISTS (
            SELECT 1 FROM pg_constraint WHERE contype='f' AND (
              (confrelid='users'::regclass
-              AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass)
+              AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass,
+                                   'user_passwords'::regclass,'browser_sessions'::regclass)
               AND conrelid IS DISTINCT FROM demo.id)
-             OR confrelid IN ('auth_sessions'::regclass,'privacy_erasures'::regclass,demo.id)
+             OR (confrelid='auth_sessions'::regclass
+                 AND conrelid NOT IN ('session_grants'::regclass,'refresh_tokens'::regclass))
+             OR (confrelid='browser_sessions'::regclass AND conrelid<>'session_grants'::regclass)
+             OR confrelid IN ('privacy_erasures'::regclass,'user_passwords'::regclass,
+                              'session_grants'::regclass,'refresh_tokens'::regclass,demo.id)
            )
          ) FROM demo",
     )
@@ -108,6 +113,8 @@ async fn erase(
             .await
             .map_err(internal)?;
     }
+    // Grants and refresh tokens go with their session. Passwords and browser
+    // sessions go with the account below.
     let sessions = sqlx::query("DELETE FROM auth_sessions WHERE realm_id=$1 AND user_id=ANY($2)")
         .bind(scope.0)
         .bind(users)
@@ -206,6 +213,21 @@ impl RealmRepository {
                     'idle_seconds',s.idle_seconds,'expires_at',s.expires_at,'revoked',s.revoked,
                     'version',s.version) ORDER BY s.issued_at, s.session_id)
                     FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id), '[]'),
+                'password', (SELECT jsonb_build_object('revision',p.revision,'minimum',p.minimum,
+                    'changed_at',p.changed_at) FROM user_passwords p
+                    WHERE p.realm_id=u.realm_id AND p.user_id=u.id),
+                'browsers', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'browser_id',b.browser_id,'authenticated_at',b.authenticated_at,
+                    'last_activity',b.last_activity,'idle_seconds',b.idle_seconds,
+                    'expires_at',b.expires_at,'revoked',b.revoked)
+                    ORDER BY b.authenticated_at, b.browser_id)
+                    FROM browser_sessions b WHERE b.realm_id=u.realm_id AND b.user_id=u.id), '[]'),
+                'grants', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'session_id',g.session_id,'browser_id',g.browser_id,'redirect_uri',g.redirect_uri,
+                    'scope',g.scope,'issued_at',g.issued_at) ORDER BY g.issued_at, g.session_id)
+                    FROM session_grants g JOIN auth_sessions s
+                      ON s.realm_id=g.realm_id AND s.session_id=g.session_id
+                    WHERE s.realm_id=u.realm_id AND s.user_id=u.id), '[]'),
                 'erasure', (SELECT jsonb_build_object('requested_at', e.requested_at, 'due_at', e.due_at)
                     FROM privacy_erasures e WHERE e.realm_id=u.realm_id AND e.user_id=u.id)
              )::text FROM users u WHERE u.realm_id=$1 AND u.id=$2",
@@ -516,8 +538,12 @@ impl RealmRepository {
             "SELECT u.id FROM users u WHERE u.realm_id=$1
              AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=u.realm_id
                              AND h.user_id=u.id AND h.released_at IS NULL)
-             AND EXISTS (SELECT 1 FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id
-                         AND s.expires_at + $2*interval '1 day' <= statement_timestamp())
+             AND (EXISTS (SELECT 1 FROM auth_sessions s WHERE s.realm_id=u.realm_id AND s.user_id=u.id
+                          AND s.expires_at + $2*interval '1 day' <= statement_timestamp())
+               OR EXISTS (SELECT 1 FROM browser_sessions b WHERE b.realm_id=u.realm_id AND b.user_id=u.id
+                          AND b.expires_at + $2*interval '1 day' <= statement_timestamp()
+                          AND NOT EXISTS (SELECT 1 FROM session_grants g WHERE g.realm_id=b.realm_id
+                                          AND g.browser_id=b.browser_id)))
              ORDER BY u.id LIMIT $3 FOR UPDATE OF u SKIP LOCKED",
         )
         .bind(scope.0)
@@ -540,6 +566,21 @@ impl RealmRepository {
         .await
         .map_err(internal)?
         .rows_affected();
+        // A browser session stays while a client session still refers to it.
+        sqlx::query(
+            "DELETE FROM browser_sessions b WHERE b.realm_id=$1 AND b.user_id=ANY($2)
+             AND b.expires_at + $3*interval '1 day' <= statement_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM session_grants g WHERE g.realm_id=b.realm_id
+                             AND g.browser_id=b.browser_id)
+             AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=b.realm_id
+                             AND h.user_id=b.user_id AND h.released_at IS NULL)",
+        )
+        .bind(scope.0)
+        .bind(&stale)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
         let due: Vec<Uuid> = sqlx::query_scalar(
             "SELECT u.id FROM users u JOIN privacy_erasures e ON e.realm_id=u.realm_id AND e.user_id=u.id
              WHERE u.realm_id=$1 AND u.state='disabled' AND e.due_at <= statement_timestamp()
@@ -664,6 +705,20 @@ mod tests {
             .unwrap()
         }
 
+        /// Rows that hold sign-in state for the account.
+        async fn sign_in_rows(&self, scope: RealmScope) -> i64 {
+            sqlx::query_scalar(
+                "SELECT (SELECT count(*) FROM user_passwords WHERE realm_id=$1)
+                      + (SELECT count(*) FROM browser_sessions WHERE realm_id=$1)
+                      + (SELECT count(*) FROM session_grants WHERE realm_id=$1)
+                      + (SELECT count(*) FROM refresh_tokens WHERE realm_id=$1)",
+            )
+            .bind(scope.0)
+            .fetch_one(&self.repo.pool)
+            .await
+            .unwrap()
+        }
+
         async fn count(&self, scope: RealmScope) -> (i64, i64) {
             sqlx::query_as(
                 "SELECT (SELECT count(*) FROM users WHERE realm_id=$1 AND id=$2),
@@ -727,6 +782,30 @@ mod tests {
             )
             .await
             .unwrap();
+            // The same account with a password and one signed-in browser.
+            for statement in [
+                "INSERT INTO user_passwords(realm_id,user_id,minimum,hashes)
+                 VALUES ($1,$2,15,ARRAY['private-hash'])",
+                "INSERT INTO browser_sessions(realm_id,browser_id,user_id,token_digest,
+                   authenticated_at,last_activity,idle_seconds,expires_at)
+                 SELECT $1,$3,$2,decode(repeat('ab',32),'hex'),t,t,300,t+interval '1 hour'
+                 FROM (SELECT now()-interval '40 days' AS t) AS sampled",
+                "INSERT INTO session_grants(realm_id,session_id,browser_id,client_id,redirect_uri,
+                   scope,nonce,challenge,code_digest,issued_at)
+                 SELECT $1,$3,$3,client_id,redirect_uri,'openid','private-nonce',
+                   decode(repeat('ab',32),'hex'),decode(repeat('ab',32),'hex'),now()
+                 FROM client_redirects WHERE realm_id=$1 AND $2<>$3",
+                "INSERT INTO refresh_tokens(realm_id,token_digest,session_id)
+                 SELECT $1,decode(repeat('ab',32),'hex'),$3 WHERE $2<>$3",
+            ] {
+                sqlx::query(statement)
+                    .bind(tenant.0)
+                    .bind(user)
+                    .bind(session)
+                    .execute(&repo.pool)
+                    .await
+                    .unwrap();
+            }
         }
         let operator = |duty| Operator {
             realm: scope.0,
@@ -922,7 +1001,13 @@ mod tests {
         .unwrap();
         assert!(expected);
         assert!(!document.contains(&f.other.0.to_string()));
+        for private in ["private-hash", "private-nonce", &"ab".repeat(32)] {
+            assert!(!document.contains(private));
+        }
         let document: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(document["password"]["minimum"], 15);
+        assert_eq!(document["browsers"].as_array().unwrap().len(), 1);
+        assert_eq!(document["grants"][0]["scope"], "openid");
         if with_profiles() {
             let profile = &document["profile"];
             assert_eq!(profile.as_object().unwrap().len(), 5);
@@ -968,6 +1053,19 @@ mod tests {
         sqlx::raw_sql(
             "CREATE TABLE privacy_unknown (realm_id uuid, user_id uuid,
              FOREIGN KEY (realm_id,user_id) REFERENCES users(realm_id,id) ON DELETE CASCADE)",
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            known_data_only(&mut tx).await,
+            Err(PrivacyError::UnknownData)
+        );
+        tx.rollback().await.unwrap();
+        let mut tx = f.second.pool.begin().await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE unknown_browser_child (realm_id uuid, browser_id uuid,
+             FOREIGN KEY (realm_id,browser_id) REFERENCES browser_sessions(realm_id,browser_id))",
         )
         .execute(&mut *tx)
         .await
@@ -1109,6 +1207,8 @@ mod tests {
             Ok(Removed::default())
         );
         assert_eq!(f.count(scope).await, (0, 0));
+        assert_eq!(f.sign_in_rows(scope).await, 0);
+        assert_eq!(f.sign_in_rows(f.other).await, 4);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);
@@ -1178,12 +1278,21 @@ mod tests {
             );
         }
 
+        // An old browser session stays only while a client session refers to it.
+        assert_eq!(f.sign_in_rows(scope).await, 4);
+        f.sql("DELETE FROM session_grants WHERE realm_id=$1 AND $2 IS NOT NULL")
+            .await;
+        repo.enforce_retention(scope, 10).await.unwrap();
+        assert_eq!(f.sign_in_rows(scope).await, 2);
+
         // Simulate a restore that predates an erasure recorded elsewhere.
         assert_eq!(
             repo.reapply_erasure(scope, f.requests, f.person()).await,
             Ok(true)
         );
         assert_eq!(f.count(scope).await, (0, 0));
+        assert_eq!(f.sign_in_rows(scope).await, 0);
+        assert_eq!(f.sign_in_rows(f.other).await, 4);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);

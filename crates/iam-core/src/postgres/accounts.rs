@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, Semaphore};
 use uuid::Uuid;
 
 // Bound CPU and memory even when requests are cancelled.
-static WORKERS: Semaphore = Semaphore::const_new(2);
+pub(super) static WORKERS: Semaphore = Semaphore::const_new(2);
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Denied> + Send + 'static,
 ) -> Result<T, Denied> {

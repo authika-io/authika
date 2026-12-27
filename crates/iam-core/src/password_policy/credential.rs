@@ -75,6 +75,16 @@ impl Verifier {
     }
 }
 
+/// Spend the work of one check when there is no account to check. The caller
+/// always refuses afterwards.
+pub(crate) fn decoy(input: &str) {
+    static RECORD: std::sync::OnceLock<Option<Verifier>> = std::sync::OnceLock::new();
+    let record = RECORD.get_or_init(|| Verifier::create("decoy", CURRENT).ok());
+    if let Some(record) = record {
+        let _ = std::hint::black_box(record.check(input));
+    }
+}
+
 pub struct Credential {
     account: Account,
     history: History,

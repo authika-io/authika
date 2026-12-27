@@ -4,6 +4,7 @@
 use super::{
     pool::bounded,
     sessions::{Change, SessionTarget},
+    sign_in::end_user_sessions,
     RealmRepository, RealmScope, RepositoryError,
 };
 use crate::organization::RealmUser;
@@ -130,7 +131,8 @@ impl<'a> SessionGate<'a> {
         self.change(scope, target, Change::Revoke).await
     }
 
-    /// End every session of one user and return how many were open. The row
+    /// End every session of one user, including signed-in browsers, and return
+    /// how many client sessions were open. The row
     /// lock orders this against `issue_session`, so a concurrent sign-in
     /// either commits first and is revoked or starts afterwards.
     pub async fn revoke_user(&self, scope: RealmScope, user: RealmUser) -> Result<u64, Refusal> {
@@ -145,16 +147,9 @@ impl<'a> SessionGate<'a> {
                         .fetch_optional(&mut *transaction)
                         .await?
                         .is_some();
-                let result = sqlx::query(
-                    "UPDATE auth_sessions SET revoked=true,version=version+1
-                     WHERE realm_id=$1 AND user_id=$2 AND NOT revoked",
-                )
-                .bind(scope.0)
-                .bind(user)
-                .execute(&mut *transaction)
-                .await?;
+                let count = end_user_sessions(&mut transaction, scope.0, user).await?;
                 transaction.commit().await?;
-                Ok((found, result.rows_affected() as i64))
+                Ok((found, count as i64))
             })
             .await?;
         found.then_some(count as u64).ok_or(Refusal::Denied)
