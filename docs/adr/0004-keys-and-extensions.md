@@ -14,6 +14,10 @@ network, signing or database access. Core checks realm and grants on every host
 call. Abort on fuel, memory or deadline exhaustion and deny any dependent login.
 An in-process native ABI would expose the signer's caller and bypass quotas.
 
+The [plugin host](../plugin-runtime.md) implements these guest limits with
+Wasmtime's long-term support line. The server does not link it. No managed
+signer has been selected.
+
 | Reviewer | Negative fixture | Required observation |
 |---|---|---|
 | Identity | Correct signature from another issuer with same kid | Reject before session creation |

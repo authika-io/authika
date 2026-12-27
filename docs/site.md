@@ -16,13 +16,28 @@ The generator makes no network requests and performs no deployment.
 
 The navigation in `tools/docs_site.py` explicitly lists published sources.
 Use headings, paragraphs, single-line inline links, fenced code, simple
-bullet lists and pipe tables. Raw HTML is escaped. Links to other repository
+bullet or numbered lists and pipe tables. Raw HTML is escaped. Links to other repository
 files open the GitHub source for the selected tag or main for dev.
 External destinations require HTTPS. Check external availability separately.
 
-Run `python3 tests/docs_site.py` before proposing a change. Publication
-requires maintainer review of the generated directory and hosting destination. CI keeps the built site as a
-`documentation` artifact for seven days. No public site exists yet.
+Run `python3 tests/docs_site.py` before proposing a change. CI keeps the built
+site as a `documentation` artifact for seven days.
+
+## Publishing
+
+The [Pages workflow](../.github/workflows/pages.yml) publishes `dev` from main
+and every `vMAJOR.MINOR.PATCH` tag. `tools/docs_versions.py` builds each tag from
+its own source, so later changes to main cannot alter released pages. A failure
+in any version stops the whole build and leaves the live site unchanged.
+
+1. Once, an owner opens Settings, then Pages, and selects **GitHub Actions** as
+   the source. This makes the site public.
+2. Start **Publish documentation** on main from the Actions tab.
+3. Open the published address, choose a version and follow a few links.
+
+The workflow never starts by itself. Only the deploy job can write, and only
+through the `github-pages` environment. To withdraw the site, unpublish it in
+the same settings page. No public site exists yet.
 
 ## Build checks
 

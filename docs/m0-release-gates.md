@@ -3,10 +3,12 @@
 - [x] Verify main CI and native AMD64/ARM64 container smoke tests at the baseline below.
 - [x] Commit Cargo.lock and enforce --locked in CI and Docker.
 - [x] Pin Rust toolchain and container digests; add advisory scan.
-- [ ] Demonstrate byte-for-byte reproducibility on repeated clean builds of the same architecture.
+- [x] Demonstrate byte-for-byte reproducibility on repeated clean builds of the same architecture. See the [run on main at e8f32c2](https://github.com/authika-io/authika/actions/runs/52093977419).
 - [ ] Review ADRs and threat model with maintainers.
-- [ ] Verify private vulnerability reporting and branch rules.
-- [ ] Document reproducible local bootstrap and reviewed release signing plan.
+- [x] Enable private vulnerability reporting. GitHub's API confirmed it on 2026-12-27. Delivery to a person is untested.
+- [ ] Protect main with required checks. GitHub reported no protection on 2026-12-27.
+- [x] Document [local setup](development.md) with an automated prerequisite check.
+- [ ] Review the [release signing plan](release-signing.md). It proposes GitHub artifact attestations.
 
 ## Evidence baseline — 2026-12-17
 

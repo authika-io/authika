@@ -42,6 +42,7 @@ PAGES = {Path(name + ".md"): ("index" if name == "README" else name.split("/")[-
          + ".html" for section in SECTIONS.values() for name in section}
 TOKEN = re.compile(r"`([^`]+)`|\[([^\]]+)\]\(([^)]*)\)|\*\*(.+?)\*\*")
 HEADING = re.compile(r"^(#{1,4}) (.+)")
+ITEM = re.compile(r"^(?:-|(\d+)\.) (.+)")
 
 
 def anchors(lines):
@@ -100,9 +101,27 @@ def inline(line, source, ids, version):
     return "".join(out) + escape(line[start:])
 
 
+def join_items(lines):
+    """Attach wrapped list text to its item. None marks a consumed line."""
+    result, item, fenced = [], None, False
+    for i, line in enumerate(lines):
+        if line.startswith("```"):
+            fenced = not fenced
+        text = not fenced and line and not line.startswith(("```", "|")) and not HEADING.match(line)
+        if text and item is not None and not ITEM.match(line):
+            result[item] += " " + line.strip()
+            result.append(None)
+            continue
+        item = i if text and ITEM.match(line) else None
+        result.append(line)
+    return result
+
+
 def article(source, lines, ids, version):
     output, block = [], None
-    for i, line in enumerate(lines + [""]):
+    for i, line in enumerate(join_items(lines) + [""]):
+        if line is None:
+            continue
         if block == "pre":
             if line.startswith("```"):
                 output.append("</code></pre>")
@@ -113,13 +132,15 @@ def article(source, lines, ids, version):
         if line.startswith('<img src="assets/brand/icon.svg"'):
             continue
         heading = HEADING.match(line)
+        item = ITEM.match(line)
         kind = ("pre" if line.startswith("```") else "table" if line.startswith("|")
-                else "ul" if line.startswith("- ") else None if not line or heading else "p")
+                else "ol" if item and item[1] else "ul" if item else None if not line or heading else "p")
         first = block != kind
         if first and block:
             output.append(f"</{block}>")
         if first and kind:
-            output.append("<pre><code>" if kind == "pre" else f"<{kind}>")
+            output.append("<pre><code>" if kind == "pre"
+                          else f'<ol start="{int(item[1])}">' if kind == "ol" else f"<{kind}>")
         block = kind
         if heading:
             tag = "h" + str(len(heading[1]))
@@ -130,8 +151,8 @@ def article(source, lines, ids, version):
             tag = "th" if first else "td"
             cells = [inline(c.strip(), source, ids, version) for c in line.strip("|").split("|")]
             output.append("<tr>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</tr>")
-        elif kind == "ul":
-            output.append("<li>" + inline(line[2:], source, ids, version) + "</li>")
+        elif kind in {"ul", "ol"}:
+            output.append("<li>" + inline(item[2], source, ids, version) + "</li>")
         elif kind == "p":
             output.append(inline(line, source, ids, version))
     return "\n".join(output)
@@ -149,6 +170,7 @@ h1{font-size:2.5rem;letter-spacing:-.04em}h2{margin-top:2rem}a{color:#00625b}
 pre{overflow:auto;background:#142b36;color:#d9f9ee;padding:1rem;border-radius:8px}
 code{font-size:.91em}table{display:block;overflow:auto;border-collapse:collapse;font-size:.92rem}
 td,th{text-align:left;padding:.6rem;vertical-align:top;border-bottom:1px solid #ccd9d8}th{background:#edf3f2}
+.versions{display:block}td:first-child{overflow-wrap:normal}
 @media(max-width:760px){body{display:block}nav{position:static;max-height:14rem}main{padding-top:1rem}}
 """
 
@@ -210,7 +232,7 @@ def write_index(output):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'">
 <title>Authika documentation versions</title><link rel="stylesheet" href="{releases[0]}/style.css">
-<body><main><h1>Authika documentation</h1><ul>{items}</ul></main></body></html>"""
+<body class="versions"><main><h1>Authika documentation</h1><ul>{items}</ul></main></body></html>"""
     # Replace in one step so readers never see a partial list.
     with TemporaryDirectory(dir=output) as temp:
         staged = Path(temp) / "index.html"
