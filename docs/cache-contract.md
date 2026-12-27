@@ -40,3 +40,24 @@ entries resident but cannot make a current lookup select them. A miss still
 requires a fresh authorized read. On denial, outage or conflict stop and
 discard the candidate. A later write must compare the returned version in
 its own transaction. No event transport or production reader is installed.
+
+## Shared adapter (#243)
+
+`cache::shared` speaks the Redis protocol. TLS with a private CA and a named
+account are mandatory. Keys start with the deployment namespace, realm and
+client, so grant the account only `~authika:NAMESPACE:*`. Each operation has
+750 ms. After a failure the adapter fails fast for one second. Scripts refuse
+to replace a newer revision, so a slow node cannot restore an old value.
+
+The cache never decides alone. `cached_constraint` reads the committed
+revision from PostgreSQL and accepts only an entry with that revision. A lost
+or partitioned cache costs one extra read. A lost database stops the lookup.
+
+The outage and recovery rehearsal is in [high availability](high-availability.md).
+Unit checks that start a TLS server need `redis-server` 7 or later.
+
+```sh
+cargo test --locked -p iam-core --lib cache::shared -- --include-ignored
+```
+
+The TLS setup uses the same ring provider as SQLx and needs cryptographic review.

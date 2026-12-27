@@ -1,4 +1,5 @@
 //! Optional process-wide metrics. No paths, headers, tenant IDs or account labels.
+use crate::{admission::Admission, trace::Tracer};
 use axum::{
     extract::{Request, State},
     middleware::Next,
@@ -37,7 +38,11 @@ struct Counts {
 }
 
 #[derive(Default, Clone)]
-pub struct Metrics(Arc<Mutex<Counts>>);
+pub struct Metrics {
+    counts: Arc<Mutex<Counts>>,
+    gate: Admission,
+    tracer: Tracer,
+}
 
 struct RequestTimer {
     metrics: Metrics,
@@ -46,9 +51,17 @@ struct RequestTimer {
 }
 
 impl Metrics {
+    pub fn new(gate: Admission, tracer: Tracer) -> Self {
+        Self {
+            counts: Arc::default(),
+            gate,
+            tracer,
+        }
+    }
+
     fn start(self) -> RequestTimer {
         {
-            let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut c = self.counts.lock().unwrap_or_else(|e| e.into_inner());
             c.live += 1;
             c.peak = c.peak.max(c.live);
         }
@@ -60,7 +73,7 @@ impl Metrics {
     }
 
     fn render(&self) -> String {
-        let c = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let c = self.counts.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = String::from("# TYPE authika_http_requests_total counter\n");
         for (outcome, count) in ["success", "failure"].iter().zip(c.completed) {
             writeln!(
@@ -69,10 +82,23 @@ impl Metrics {
             )
             .unwrap();
         }
-        for (name, value) in [("in_flight", c.live), ("peak_in_flight", c.peak)] {
+        for (name, value) in [
+            ("in_flight", c.live),
+            ("peak_in_flight", c.peak),
+            ("capacity", self.gate.limit() as u64),
+        ] {
             writeln!(
                 out,
                 "# TYPE authika_http_{name} gauge\nauthika_http_{name} {value}"
+            )
+            .unwrap();
+        }
+        let shed = Some(("http_shed", self.gate.shed()));
+        let dropped = self.tracer.dropped().map(|n| ("trace_dropped", n));
+        for (name, value) in shed.into_iter().chain(dropped) {
+            writeln!(
+                out,
+                "# TYPE authika_{name}_total counter\nauthika_{name}_total {value}"
             )
             .unwrap();
         }
@@ -116,7 +142,11 @@ impl Metrics {
 impl Drop for RequestTimer {
     fn drop(&mut self) {
         let elapsed = self.start.elapsed();
-        let mut c = self.metrics.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self
+            .metrics
+            .counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         c.live -= 1;
         let count = &mut c.completed[usize::from(!self.success)];
         *count = count.saturating_add(1);
@@ -194,6 +224,9 @@ mod tests {
         assert!(!text.contains("private"));
         assert!(text.contains("authika_http_in_flight 0\n"));
         assert!(text.contains("authika_http_peak_in_flight 2\n"));
+        assert!(text.contains("authika_http_capacity 256\n"));
+        assert!(text.contains("authika_http_shed_total 0\n"));
+        assert!(!text.contains("authika_trace_dropped_total"));
         assert!(text.contains("outcome=\"failure\"} 4\n"));
         assert!(text.contains("outcome=\"success\"} 1\n"));
         assert!(text.contains("le=\"+Inf\"} 5\n"));

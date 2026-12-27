@@ -16,6 +16,7 @@ reader nor a reconnect may find a live revoked session. Another realm with
 identical user, client and session identifiers must stay active throughout.
 
 This exercises a shared primary and independent pool lifetimes. It does
-not verify replica lag, network partitions, policy publication through a
-broker or distributed cache convergence. Authentication and actor
+not verify network partitions. The [failover and outage
+rehearsals](high-availability.md) do, and also cover policy publication
+through the shared cache and a lagging standby. Authentication and actor
 authorization remain separate runtime review requirements.

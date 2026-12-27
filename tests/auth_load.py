@@ -103,6 +103,18 @@ class AuthLoad(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_refusals_must_be_refused(self):
+        form = dict(code="spent", code_verifier="valid")
+        with patch.object(auth_load, "_authorize", return_value=form):
+            with patch.object(auth_load, "_request") as send:
+                report = auth_load.refusals(2, 1)
+            self.assertEqual(report["failures"], {})
+            self.assertEqual([call.args[1] for call in send.call_args_list], [400, 400, 401] * 2)
+            self.assertNotEqual(send.call_args_list[0].args[2]["code_verifier"], "valid")
+            # A server that accepts a spent code must fail the run.
+            with patch.object(auth_load, "_request", side_effect=[None, auth_load.Refused] * 2):
+                self.assertEqual(auth_load.refusals(2, 1)["failures"], {"spent_code": 2})
+
     def test_outage_and_partial_recovery(self):
         with patch.object(auth_load, "_authorize",
                           side_effect=[TimeoutError("private"), OSError("private")]):
@@ -116,6 +128,9 @@ class AuthLoad(unittest.TestCase):
 
     def test_invalid_load_and_external_arguments(self):
         with patch.object(auth_load, "HTTPConnection") as connect:
+            for samples in (0, 1, 41, True):
+                with self.assertRaises(ValueError):
+                    auth_load.refusals(samples, 1)
             for args in [(1, 1), (101, 2), (2, 3), (10, 9), (2, 0), (2, True)]:
                 with self.assertRaises(ValueError):
                     auth_load.measure(*args)

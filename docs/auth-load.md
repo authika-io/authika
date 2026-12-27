@@ -30,7 +30,7 @@ proxy settings or credentials and accepts no host, URL or port options.
 
 Use 2 to 100 sessions per run and 1 to 8 workers, at most one worker per
 session. Each socket operation has a two-second timeout. There are no
-automatic retries or warmups. The demo supplies synthetic users without
+automatic retries. The demo supplies synthetic users without
 a password prompt. Signature verification, database performance, password
 hashing and production capacity are outside this measurement.
 
@@ -54,3 +54,16 @@ Record failed runs separately. The local tests cover parallel sessions,
 cross-realm leakage detection, redirect refusal, transport outages, partial
 recovery and redaction. Review identity and authorization contracts and
 resource limits before any future runtime integration.
+
+## Managed runs
+
+`python3 -B -m tools.auth_load --start release --samples 40 --workers 4
+--refusals 20` starts and stops the demo itself. The report then adds server
+CPU and peak memory. Refusals send codes and tokens that must be rejected and
+time those answers separately. A few untimed sessions first create the
+signing keys.
+
+One run on 2026-12-27 on a shared 4 CPU Linux container had no failures.
+Median session latency was 2.2 ms with one worker and 7.7 ms with four. The
+demo peaked near 6 MiB. The demo keeps state in memory. For the PostgreSQL
+path see [resources](resources.md).

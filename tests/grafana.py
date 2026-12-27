@@ -21,6 +21,9 @@ PANELS = {
                   'max(authika_http_peak_in_flight{job="authika"})']),
     5: ("reqps", [TOTAL, 'sum(rate(authika_http_requests_total{job="authika",outcome="failure"}[5m]))']),
     6: ("short", ['count(up{job="authika"})', 'sum(up{job="authika"})']),
+    7: ("percentunit", ['sum(authika_http_in_flight{job="authika"}) / sum(authika_http_capacity{job="authika"})',
+                        'max(authika_http_in_flight{job="authika"} / authika_http_capacity{job="authika"})']),
+    8: ("reqps", ['sum(rate(authika_http_shed_total{job="authika"}[5m]))']),
 }
 
 
@@ -48,7 +51,7 @@ class Grafana(unittest.TestCase):
         self.assertIs(provider["providers"][0]["disableDeletion"], True)
         self.assertEqual(board["uid"], "authika-http")
         self.assertIs(board["editable"], False)
-        self.assertEqual(board["version"], 1)
+        self.assertEqual(board["version"], 2)
         self.assertEqual(board["schemaVersion"], 39)
         self.assertEqual(board["links"], [])
         self.assertEqual(board["templating"], {"list": []})

@@ -1,0 +1,67 @@
+# No image is published yet. Build one and set repository plus tag or digest.
+image:
+  repository: ""
+  tag: ""
+  # sha256:... takes precedence over tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Ignored while autoscaling is enabled.
+replicaCount: 2
+
+database:
+  # Name of an existing Secret that holds the connection URL. The chart never
+  # accepts the URL itself, so credentials stay out of release history.
+  # Leave empty to run the health endpoints without a database.
+  existingSecret: ""
+  secretKey: url
+  # ConfigMap with the PEM bundle of a private CA. Empty uses no extra roots.
+  caConfigMap: ""
+  caKey: ca.pem
+  port: 5432
+  # Connections PostgreSQL reserves for this release. Rendering fails when the
+  # largest rollout could exceed it.
+  connectionBudget: 60
+  connectionsPerReplica: 11
+
+server:
+  maxInFlight: 256
+  # Seconds between failing readiness and closing the listener.
+  drainSeconds: 5
+
+telemetry:
+  # Loopback ports inside the pod. Read them from a sidecar. 0 disables.
+  metricsPort: 0
+  otlpPort: 0
+  traceRatio: "0.01"
+# Extra containers in the pod, for example a metrics or trace agent.
+sidecars: []
+
+resources:
+  requests: {cpu: 100m, memory: 64Mi}
+  limits: {cpu: "1", memory: 256Mi}
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  # Percent of the CPU request.
+  targetCPU: 70
+  scaleUpPods: 2
+  scaleUpPeriodSeconds: 30
+  # Wait this long after the last peak, then remove one pod per period.
+  scaleDownStabilizationSeconds: 300
+  scaleDownPeriodSeconds: 60
+
+service:
+  port: 80
+
+networkPolicy:
+  enabled: true
+  # NetworkPolicy peers allowed to reach the HTTP port. Empty allows any.
+  ingressFrom: []
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []

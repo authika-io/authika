@@ -101,3 +101,21 @@ the lock timeout. The test rolls back the first writer and requires the
 original version to remain usable. Two refreshes then compete for that
 version, a stale retry fails, and revocation wins the final race. All rows
 are synthetic. This drill exercises a single PostgreSQL primary.
+
+## Shared session gate (#245)
+
+`postgres::session_gate::SessionGate` is the one check for all replicas. It
+reads PostgreSQL on every call and keeps no local copy, so a revocation that
+has committed applies to the next request on any node. The database clock
+decides expiry, so node clocks do not matter.
+
+- `Denied` means the primary answered and the session is not valid.
+- `Unavailable` means no timely answer, or an answer from a standby. Refuse
+  the request. A revocation with this result may or may not have happened, so
+  repeat it. Repeating is safe.
+
+Every call has one deadline of at most two seconds that covers waiting for a
+connection. A connection that goes silent is discarded instead of returned to
+the pool. The caller still authenticates the token and the actor.
+Migration 0004 makes refresh and bulk revocation take locks in the same order.
+Before it, the two could deadlock and PostgreSQL would cancel one of them.

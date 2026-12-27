@@ -1,6 +1,30 @@
 //! Per-process repository limits. A readiness probe has its own one-slot pool.
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{pool::PoolConnection, postgres::PgPoolOptions, PgPool, Postgres};
 use std::time::Duration;
+use tokio::time::{timeout, timeout_at, Instant};
+
+/// Wait for a slot and run one unit of work within a single deadline. None
+/// means no timely answer, whether or not the work took effect.
+///
+/// When the peer vanishes without a reset, an established socket stays silent
+/// until TCP gives up, often many minutes later. Drop such a connection and
+/// free its slot so the pool can dial the replacement primary.
+pub(crate) async fn bounded<T>(
+    pool: &PgPool,
+    deadline: Duration,
+    work: impl AsyncFnOnce(&mut PoolConnection<Postgres>) -> Result<T, sqlx::Error>,
+) -> Option<T> {
+    let until = Instant::now() + deadline;
+    let mut connection = timeout_at(until, pool.acquire()).await.ok()?.ok()?;
+    let Ok(result) = timeout_at(until, work(&mut connection)).await else {
+        drop(connection.detach());
+        return None;
+    };
+    // SQLx pings before returning a connection and waits without a limit. The
+    // ordinary drop would leave the slot hostage to the same silent socket.
+    tokio::spawn(timeout(deadline, connection.return_to_pool()));
+    result.ok()
+}
 
 #[derive(Clone, Copy)]
 pub struct PoolLimits {

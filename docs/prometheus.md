@@ -13,6 +13,11 @@ shared hosts and never publish or forward it to an untrusted network.
   construction, excluding body delivery, with seven finite latency buckets.
 - authika_http_in_flight and authika_http_peak_in_flight report current and
   process-lifetime peak concurrency. They measure demand, not available slots.
+- authika_http_capacity is the configured request limit.
+- authika_http_shed_total counts requests refused at that limit. They also
+  count as failures.
+- authika_trace_dropped_total counts spans discarded by a full queue, the
+  rate limit or a failed export.
 
 No request IDs, paths, query strings or tenant labels are recorded. Scrapes
 do not record themselves. Restarting clears counters. Run
