@@ -67,7 +67,7 @@ python3 tests/release.py
 The [synthetic test fixture](../../tests/release.py) illustrates the JSON shape.
 The root fields are `remediation_record` (restricted findings register reference),
 `open_blockers` (array of unresolved IDs, empty to pass) and `gates` (object).
-The gate keys are `assessment`, `oidc`, `recovery`, `upgrade` and `artifacts`.
+The gate keys are `ci`, `assessment`, `oidc`, `recovery`, `upgrade` and `artifacts`.
 Each gate repeats `commit`, `image` and `sbom` and records `owner`, a distinct
 `reviewer`, `environment`, `toolchain`, `date` (YYYY-MM-DD), `result` (must be
 `pass`) and `evidence`. OIDC also requires integer `mandatory_failures` of zero.
@@ -80,3 +80,23 @@ produce a nonzero exit. Exit zero means the record passed structural checks only
 The checker cannot verify references, identity, independence, signatures or
 undisclosed blockers. Review the underlying reports and findings register
 before signing. Never use this exit code to authorize a deployment.
+
+
+## Candidate CI evidence (#306, #307)
+
+The CI gate requires the nine main push workflows listed in
+[CI](../../tools/release/check.py). Use each workflow filename without
+`.yml` as its key in both `evidence` and `runs`. Store the restricted run
+report in evidence. For each run, record the positive integer GitHub run
+`id`, exact candidate `head_sha` and `conclusion` of `success`. Use a
+distinct run per workflow. Older five-gate records fail closed. Collect
+missing evidence again and have reviewers check the revised record.
+
+The reviewer must open each run in the Authika repository, verify the
+workflow path, branch, candidate, latest attempt and job results, inspect
+skipped jobs and confirm required checks were enabled. Separately inspect
+applicable PR benchmarks and platform rehearsals. A failed or pending
+check blocks release. After a fix, repeat verification on the new commit.
+The offline tool cannot authenticate GitHub records or human signoffs.
+Keep independent audit, installation, interoperability and regression
+reports with their respective gates. No synthetic fixture qualifies.

@@ -19,6 +19,12 @@ before 1.0.0 is pre-alpha and receives no backported fixes.
 - A line whose dependencies or toolchain can no longer be patched needs a dated
   exception from the security and release owners, with a safe upgrade path.
 
+Count full calendar years, including intervening leap days. Coverage
+includes the day before the first or third anniversary. For a February 29
+start, use March 1 as the anniversary in a non-leap year. The checker
+reports major-line coverage only. Consult release notes to identify the
+latest eligible minor version before scheduling a patch.
+
 ## Security patches
 
 1. Handle the report under the [disclosure policy](security/disclosure.md).
