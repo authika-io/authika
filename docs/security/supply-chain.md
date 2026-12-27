@@ -28,9 +28,18 @@ still read workflow changes.
 
 Dependabot only proposes changes. A reviewer reads the release notes, checks the
 lockfile difference and waits for all checks. Never approve an update because the
-version number looks small. GitHub reported main as unprotected on 2026-12-26,
-so nothing enforces this yet. An owner must require reviews and passing checks
-in the repository settings.
+version number looks small. The project owner chose
+these rules for main on 2026-12-27.
+
+- Changes need a pull request. No second approval is required while there is
+  one maintainer.
+- The 13 checks that run on every pull request must pass, for administrators too.
+- Force pushes and deletion are blocked.
+
+To apply them, open the repository settings, then Rules, Rulesets, New ruleset
+and Import a ruleset, and choose [main.json](../../.github/rulesets/main.json).
+The file alone enforces nothing. `python3 -B tests/launch.py` fails when the
+required checks differ from the workflows. Import the file again after changes.
 
 ## Audit on 2026-12-26
 

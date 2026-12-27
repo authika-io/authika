@@ -1,6 +1,6 @@
 # ADR 0003 — Authorization code and PKCE (#56)
 
-Status proposed for human review. Scope is the [loopback exercise](../oidc-demo.md).
+Status accepted. Scope is the [loopback exercise](../oidc-demo.md).
 The health server exposes no login. Neither the database adapter nor the
 example authenticates a real person.
 
@@ -33,5 +33,14 @@ bound to the operation for step-up. Apply the same rules to migration brokers.
 Run `cargo tree --locked -i chrono` and `cargo audit --file Cargo.lock` to
 recheck exposure. Run `cargo test --locked --example oidc` and the
 [client exercise](../../tests/oidc.py) for the [negative test matrix](../security/threat-model.md).
-These tests do not certify OIDC compliance. Record the reviewed commit,
-dependency findings and reviewer disposition before accepting this decision.
+These tests do not certify OIDC compliance. Record new dependency findings
+and the reviewer's disposition here when the library choices change.
+
+## Review record
+
+| Date | Reviewer | Decision | Reviewed text |
+|---|---|---|---|
+| 2026-12-27 | Project owner, GitHub `walidjlidi` | Accepted, no objections recorded | Commit [ce0ea14](https://github.com/authika-io/authika/commit/ce0ea14) |
+
+This is a maintainer decision, not an independent security review. Changing it
+needs a new review entry or a superseding record.

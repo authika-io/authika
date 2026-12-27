@@ -1,6 +1,6 @@
 # Authika name and logo review
 
-**Open, updated 2026-12-27.** No trademark clearance or ownership determination
+**Name kept, legal check pending. Updated 2026-12-27.** No trademark clearance or ownership determination
 has been obtained. The research found similar names in the same market. Keep legal correspondence and agreements private.
 
 ## Evidence collected
@@ -31,10 +31,13 @@ not a clearance search and not legal advice.
 
 | Place searched | Query | Result |
 |---|---|---|
-| Web search | Authika, Authica, Autika, Autheka | No other product named Authika |
+| Web search, including apps and social accounts | Authika, Authica, Autika, Autheka | No other product named Authika |
 | crates.io, PyPI, npm | authika | Name not taken |
 | Docker Hub | authika | No public images. Ownership of the name not established |
 | GitHub repositories | authika in name | Only this organization's repositories |
+| RubyGems, NuGet | authika | Name not taken |
+| Web search for French companies | Authika | No exact match. Authica in Paris is an active hairdresser, Authentika in Lyon a closed one. Authiaka in Bordeaux was not checked further. |
+| Ten domains, from .com and .io to .fr and .eu | authika | None answered with a website. They may still be registered. |
 
 Not completed: direct searches in WIPO, TMview, EUIPO, USPTO and national
 registers, company names, domain ownership, and any image search for the logo.
@@ -54,6 +57,13 @@ These need an interactive session or a professional search.
 
 Changing the name is cheapest now, before a first release or published packages.
 
+## Owner decision
+
+On 2026-12-27 the project owner, GitHub `walidjlidi`, decided to keep the name
+Authika and to obtain a trademark lawyer's advice before launch. Paid promotion,
+a trademark filing and a stable release wait for that advice. The risks above
+stay open until then.
+
 ## Owner checklist before launch
 
 1. Identify the intended rights holder, launch territories, goods and services.
@@ -72,6 +82,5 @@ Changing the name is cheapest now, before a first release or published packages.
    assignments and employer IP clearance. Confirm permission for modifications,
    redistribution and trademark use. Escalate conflicting marks, ownership gaps
    and unclear licenses to qualified counsel before promotion.
-5. Record a dated owner decision and non-sensitive summary in
-   [#62](https://github.com/authika-io/authika/issues/62). Keep promotion on hold
+5. Record the outcome of the legal check on this page without private details. Keep promotion on hold
    while any required evidence is missing. Recheck any proposed replacement.
