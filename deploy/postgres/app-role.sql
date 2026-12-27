@@ -1,4 +1,4 @@
--- Run as the migration owner after migrations 0001-0003. Create the login role
+-- Run as the migration owner after migrations 0001-0005. Create the login role
 -- separately and set its password through your secret manager.
 -- Pass the role with: psql -v app=authika_app -f deploy/postgres/app-role.sql
 BEGIN;

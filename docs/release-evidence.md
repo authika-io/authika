@@ -31,8 +31,8 @@ This table covers the M0 issues open on 2026-12-27.
 | #284 OAuth review | Mapping to RFC 9700 with downgrade, replay and redirect tests | Decisions on two open controls and an independent review |
 | #285 Cryptography review | [Inventory and five findings](security/cryptography.md) | A qualified reviewer and a managed signer |
 | #286 Tenant isolation audit | Eight mapped boundaries with negative tests | Verification by someone independent |
-| #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests | Timing comparison and deadlines on the real login path |
-| #288 Dependency audit | Provenance, license and build checks with recorded exceptions | An owner and expiry for each exception |
+| #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests, plus a header read deadline in the server | Timing comparison and a body deadline on the real login path, which does not exist yet |
+| #288 Dependency audit | Provenance, license and build checks. The project owner holds all [exceptions](security/supply-chain.md) until 2027-06-30. | Merge review |
 | #294 Key recovery | Lost, revoked and interrupted key tests | Merge review |
 | #298 Incident response | [Procedure and tabletop](security/incident-response.md) | Named responders and an observed exercise |
 | #299 Disclosure | [Policy](security/disclosure.md), private reporting enabled | A test report from outside and confirmed response targets |
@@ -45,8 +45,8 @@ This table covers the M0 issues open on 2026-12-27.
 | #290 Point-in-time recovery | Drill to a timestamp with measured loss and time | Merge review |
 | #291 Disaster recovery | [Runbook](security/recovery.md) with fencing and failback drill | Named roles, approved objectives and a witnessed run |
 | #295 Data management | [Inventory and controls](privacy.md) | Legal review |
-| #296 Export and deletion | Scoped export, credential redaction and erasure including demo accounts after restore | Reviewed migration and privacy review |
-| #297 Retention | Expiry, holds, two-person release and safe retries | Service wiring and a reviewed migration |
+| #296 Export and deletion | Scoped export, credential redaction and erasure including demo accounts after restore | Human review of [migration 0005](../migrations/0005_privacy.sql) and privacy review |
+| #297 Retention | Expiry, holds, two-person release, safe retries and a [scheduled command](privacy.md) with its own database role | Human review of migration 0005 and a timer in the deployment manifests |
 
 ## Operations and policies
 

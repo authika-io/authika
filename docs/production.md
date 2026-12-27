@@ -9,8 +9,9 @@ no login. This guide prepares and tests the surrounding setup. The
 1. Verify the image digest, [inventory](security/sbom.md) and
    [signature](release-signing.md). Deploy by digest, never by a mutable tag.
 2. Provide PostgreSQL 17 with TLS, a dedicated database and encrypted storage.
-3. Choose names for three database logins. The migration owner changes the
+3. Choose names for four database logins. The migration owner changes the
    schema. The application reads and writes rows. The backup login only reads.
+   The retention login deletes expired data.
 4. Read the [sizing](sizing.md) and [backup](backup.md) pages.
 
 ## Secrets and TLS
@@ -33,6 +34,9 @@ no login. This guide prepares and tests the surrounding setup. The
 3. Create the application login. Run
    `psql -v app=authika_app -f deploy/postgres/app-role.sql` as the owner. Repeat
    this after migrations that add tables.
+   For [scheduled retention](privacy.md), create its login and run
+   `psql -v retention=authika_retention -f deploy/postgres/retention-role.sql`.
+   Repeat it if you install the demo account tables later.
 4. Start the server with a read-only root, no capabilities and resource limits.
 
 ```sh
@@ -69,6 +73,8 @@ removes them. It checks these results.
 | Database back | Ready without a server restart |
 | Untrusted authority, wrong host name or wrong password | Not ready, still live |
 | Weak `sslmode` | Startup fails without printing the URL |
+| Retention with its own login | Removes due data only in assigned realms and respects holds |
+| Retention with the application login or without a policy | Fails and removes nothing |
 | Application login deletes rows, creates tables or reads the migration history | Denied |
 
 ## Remaining work

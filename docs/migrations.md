@@ -18,15 +18,15 @@ sh tools/migrate.sh
 psql -X -w -c 'TABLE public.authika_migrations'
 ```
 
-The default target is 0004. For a test of the previous release, start with
-an empty database and run `sh tools/migrate.sh 0003`. Run the default command
-to upgrade it. All four files must be present. The tool supports only these four
+The default target is 0005. For a test of the previous release, start with
+an empty database and run `sh tools/migrate.sh 0004`. Run the default command
+to upgrade it. All five files must be present. The tool supports only these five
 reviewed scripts. It never adopts tables created by manually applying SQL.
 For an untracked development schema, use a separate empty database. Keep the
 original until a maintainer validates a data transition and recovery plan.
 
-The runner snapshots and checksums all four files. It removes the known
-outer transaction wrapper from the working copies of 0002 through 0004 so all migrations
+The runner snapshots and checksums all five files. It removes the known
+outer transaction wrapper from the working copies of 0002 through 0005 so all migrations
 and the ledger commit together. Scripts must remain trusted, transactional SQL.
 The wrapper checks do not parse arbitrary SQL. A transaction-scoped advisory
 lock serializes cooperating runners. A lock wait beyond 30 seconds aborts.
@@ -37,6 +37,11 @@ Migration 0004 adds a partial index on open sessions and replaces
 `change_session`. Building the index blocks session writes until it finishes.
 On 400,000 synthetic sessions the index is 2.6 MiB. Schedule the upgrade for
 a quiet period.
+
+Migration 0005 adds the [privacy](privacy.md) tables and a trigger that refuses an
+erased user ID. It only adds objects, but creating the trigger briefly blocks
+writes to `users`. The trigger function runs as the migration owner with a fixed
+search path. Existing rows are unchanged.
 
 ## Failure and verification
 

@@ -46,7 +46,7 @@ ssl = on
 ssl_cert_file = '"'/var/lib/postgresql/db.crt'"'
 ssl_key_file = '"'/var/lib/postgresql/db.key'"'
 CONF
-    printf "local all all trust\nhost all all 127.0.0.1/32 scram-sha-256\nhostssl authika authika_app all scram-sha-256\n" > "$PGDATA/pg_hba.conf"'
+    printf "local all all trust\nhost all all 127.0.0.1/32 scram-sha-256\nhostssl authika authika_app,authika_retention all scram-sha-256\n" > "$PGDATA/pg_hba.conf"'
 docker restart "$name-db" >/dev/null
 wait_db
 owner() {
@@ -69,6 +69,16 @@ for denied in 'DELETE FROM realms' 'CREATE TABLE extra(id int)' 'SELECT * FROM a
     if app "$denied" > "$work/log" 2>&1; then echo "Application role may run: $denied" >&2; exit 1; fi
     grep -Eq 'permission denied|must be owner' "$work/log"
 done
+# Tombstones must stop reuse even though the application cannot read them.
+owner <<'SQL'
+INSERT INTO privacy_tombstones(realm_id,user_id)
+VALUES ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000009');
+SQL
+if app "INSERT INTO users(realm_id,id,login) VALUES ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000009','again')" > "$work/log" 2>&1; then
+    echo 'Erased identifier reused' >&2
+    exit 1
+fi
+grep -q 'erased identifier' "$work/log"
 echo 'Application role limited to its tables'
 
 mkdir -m 755 "$work/ca"
@@ -99,6 +109,57 @@ expect() {
     [[ $(status live) == 200 ]]
     echo "Readiness $1 with $2"
 }
+# Two due accounts, one on hold, and one overdue session in a realm without an assignment.
+sweeper=$(openssl rand -hex 24)
+echo "CREATE ROLE authika_retention LOGIN PASSWORD '$sweeper'" | owner
+owner -v retention=authika_retention < deploy/postgres/retention-role.sql
+owner <<'SQL'
+INSERT INTO realms(id,slug) VALUES ('80000000-0000-4000-8000-000000000002','west');
+INSERT INTO public_clients(realm_id,client_id) SELECT id,'web' FROM realms;
+INSERT INTO users(realm_id,id,login,state) SELECT r.id, u.id::uuid, u.login, 'disabled' FROM realms r,
+    (VALUES ('80000000-0000-4000-8000-000000000003','due'),('80000000-0000-4000-8000-000000000004','held')) u(id,login);
+INSERT INTO auth_sessions(realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at)
+SELECT realm_id, id, id, 'web', now()-interval '9 days', now()-interval '9 days', 60, now()-interval '8 days' FROM users;
+INSERT INTO privacy_policies(realm_id,session_days,grace_days) SELECT id,1,1 FROM realms;
+INSERT INTO privacy_erasures(realm_id,user_id,requested_by,requested_at,due_at)
+SELECT realm_id, id, '80000000-0000-4000-8000-000000000005', now()-interval '3 days', now()-interval '1 day' FROM users;
+INSERT INTO privacy_holds(realm_id,hold_id,user_id,placed_by)
+SELECT id,'80000000-0000-4000-8000-000000000006','80000000-0000-4000-8000-000000000004','80000000-0000-4000-8000-000000000005' FROM realms;
+INSERT INTO privacy_schedulers(realm_id,operator_id,assigned_by) VALUES
+    ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000007','80000000-0000-4000-8000-000000000005');
+SQL
+retention() {
+    # Keep the URL out of the process list.
+    printf 'AUTHIKA_DATABASE_URL=postgres://%s:%s@db.authika.test:5432/authika?sslmode=verify-full\nSSL_CERT_FILE=/ca/ca.crt\n' \
+        "$1" "$2" > "$work/retention.env"
+    docker run --rm --network "$name" --env-file "$work/retention.env" --read-only --cap-drop ALL \
+        --security-opt no-new-privileges -v "$work/ca:/ca:ro" "$image" retention
+}
+install -m 644 "$work/trusted.crt" "$work/ca/ca.crt"
+if retention authika_app "$password" > "$work/log" 2>&1; then echo 'Application role ran retention' >&2; exit 1; fi
+test "$(owner -At -c 'SELECT count(*) FROM users')" = 4
+test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms":1,"sessions":1,"accounts":1,"failed":[]}'
+test "$(owner -At -c "SELECT string_agg(r.slug||' '||u.login, ',' ORDER BY r.slug,u.login) FROM users u JOIN realms r ON r.id=u.realm_id")" = 'east held,west due,west held'
+test "$(owner -At -c 'SELECT count(*) FROM auth_sessions')" = 3
+test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms":1,"sessions":0,"accounts":0,"failed":[]}'
+# The demo profiles add a table that erasure must reach with the same role.
+owner < examples/authentication/accounts.sql
+owner -v retention=authika_retention < deploy/postgres/retention-role.sql
+owner <<'SQL'
+INSERT INTO demo_accounts(realm_id,user_id,destination,minimum,hashes)
+SELECT realm_id, id, '80000000-0000-4000-8000-000000000008', 16, ARRAY['synthetic'] FROM users WHERE login='due';
+INSERT INTO privacy_schedulers(realm_id,operator_id,assigned_by) VALUES
+    ('80000000-0000-4000-8000-000000000002','80000000-0000-4000-8000-000000000007','80000000-0000-4000-8000-000000000005');
+SQL
+test "$(retention authika_retention "$sweeper")" = '{"event":"retention","realms":2,"sessions":1,"accounts":1,"failed":[]}'
+test "$(owner -At -c 'SELECT count(*) FROM demo_accounts')" = 0
+owner -c "DELETE FROM privacy_schedulers WHERE realm_id='80000000-0000-4000-8000-000000000002'"
+owner -c 'DELETE FROM privacy_policies'
+if retention authika_retention "$sweeper" > "$work/log" 2>&1; then echo 'Retention without a policy passed' >&2; exit 1; fi
+grep -q '"failed":\["80000000-0000-4000-8000-000000000001"\]' "$work/log"
+if grep -Fq "$sweeper" "$work/log"; then echo 'Credential in output' >&2; exit 1; fi
+echo 'Scheduled retention respects assignments, holds and roles'
+
 serve trusted db.authika.test
 expect 200 'verified TLS and the application role'
 test "$(owner -At -c "SELECT bool_and(ssl) FROM pg_stat_ssl JOIN pg_stat_activity USING (pid) WHERE usename='authika_app'")" = t

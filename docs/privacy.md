@@ -2,8 +2,8 @@
 
 **Legal review is pending. This page makes no claim of GDPR compliance.** It
 describes controls that a data controller can configure and test. The code
-works against a [disposable schema](../examples/privacy/retention.sql) and has
-no public API. Promote that schema through a reviewed migration before use.
+works against [migration 0005](../migrations/0005_privacy.sql) and has no public
+API. The migration still needs a human review before it holds real identities.
 
 ## Data inventory
 
@@ -14,6 +14,7 @@ no public API. Promote that schema through a reviewed migration before use.
 | `demo_accounts` password history and proof digest | Verify credentials and recovery attempts | Account service for verification | Replaced or cleared by the account service, removed on erasure |
 | `auth_sessions` times and client | Keep and revoke sign-ins | Session service, privacy operators | Expiry plus the realm's `session_days` |
 | `privacy_erasures` | Track a request and its deadline | Privacy operators | Removed with the account |
+| `privacy_schedulers` operator IDs | Name who runs scheduled deletion in a realm | Privacy operators | Until revoked |
 | `privacy_holds` user and operator IDs | Show who stopped or resumed deletion | Holds operators | Kept. Set a period in legal review |
 | `privacy_tombstones` user ID and time | Prevent an erased account from returning | Privacy operators | Kept. Set a period in legal review |
 | [Audit events](m2-audit-events.md) | Investigate access and administration | Audit searchers of that realm | 1 to 90 days in the in-memory model |
@@ -61,9 +62,29 @@ records keep the opaque user ID. Copy the list from `erased_users` to storage
 outside the database backups. After a restore, call `reapply_erasure` for each
 ID before serving traffic.
 
-## Retention runs
+## Scheduled retention
 
-The synthetic repository provides `run_retention` for one authorized realm.
+`authika-server retention` handles every assigned realm once and exits. Start it
+from an external timer, for example hourly. The listening server never deletes
+data and no manifest in this repository starts the command.
+
+1. A requests operator sets the policy with `set_retention` and names a machine
+   identity with `assign_scheduler`. Nobody can assign themselves. Calling it
+   with `None` revokes the assignment, also for a run that is in progress.
+2. The migration owner creates a separate login with
+   [retention-role.sql](../deploy/postgres/retention-role.sql). The
+   [application role](../deploy/postgres/app-role.sql) cannot run retention.
+3. Set `AUTHIKA_DATABASE_URL` to that login and start the command.
+
+It prints one JSON line with the number of realms, removed sessions and removed
+accounts, plus the IDs of failed realms. It exits with an error if any realm
+failed, and still handles the others. A realm without a policy fails and
+nothing in it is removed. An internal error retries after one, two and four
+seconds. Overlapping runs are safe. Alert on an error and on a missing run.
+
+## Embedded worker
+
+As an alternative the repository provides `run_retention` for one authorized realm.
 The embedding service supplies a trusted assignment lookup that returns
 the current operator or `None` if revoked or unavailable. Never derive this
 assignment from a request. Each batch checks the scheduler duty and realm.
@@ -79,8 +100,7 @@ worker checks authorization again each time, then returns an error after
 the fourth failure. Investigate before restarting. Sending the stop signal
 or dropping the sender lets the current transaction finish. A restart
 rechecks holds and deadlines from the database. Never log subject details.
-Run it with a separate database role that may delete rows. The normal
-[application role](../deploy/postgres/app-role.sql) cannot.
+Run it with the retention role described above.
 
 ## Unknown tables
 
@@ -96,9 +116,11 @@ Run `bash tests/postgres/privacy.sh` with Docker and Rust. The suite runs
 both before and after installing the demo accounts fixture. Two realms share the
 same identifiers. The tests cover foreign and unassigned operators, export
 content, deadlines, holds, self-release, competing schedulers, rollback after a
-failed run, reuse of an erased ID and repeated erasure.
+failed run, reuse of an erased ID, repeated erasure and scheduler assignments.
+The [deployment drill](production.md) runs the command from the server image
+with both database roles.
 
 ## Remaining work
 
-Legal review, lawful basis and retention periods, reviewed schema migration,
-service wiring, monitoring and an authorized endpoint, durable audit of privacy operations and client metadata remain open.
+Legal review, lawful basis and retention periods, human review of migration 0005,
+a timer and monitoring in the deployment manifests, an authorized endpoint, durable audit of privacy operations and client metadata remain open.
