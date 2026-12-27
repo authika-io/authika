@@ -12,8 +12,12 @@ use admission::Admission;
 use axum::{middleware::from_fn_with_state, response::IntoResponse, routing::get, Router};
 use iam_core::readiness::Readiness;
 use lifecycle::Lifecycle;
-use std::{env::var_os, future::IntoFuture};
+use std::{env::var_os, future::IntoFuture, time::Duration};
 use trace::Tracer;
+
+/// Applies after the listener closes. Keep the orchestrator's kill deadline
+/// above the drain delay plus this value.
+const FINISH: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 fn app(probe: Readiness) -> Router {
@@ -83,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let deadline = async move {
         let _ = closed.await;
-        tokio::time::sleep(lifecycle::FINISH).await;
+        tokio::time::sleep(FINISH).await;
     };
     tokio::select! {
         result = public.into_future() => result?,

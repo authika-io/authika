@@ -11,9 +11,6 @@ use std::{
 };
 use tokio::signal::unix::{signal, SignalKind};
 
-/// Applies after the listener closes. Keep the orchestrator's kill deadline
-/// above the drain delay plus this value.
-pub const FINISH: Duration = Duration::from_secs(10);
 const DEFAULT_DRAIN: u64 = 5;
 const MAX_DRAIN: u64 = 60;
 

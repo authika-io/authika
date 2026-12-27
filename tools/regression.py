@@ -1,4 +1,9 @@
-"""Paired, same-runner liveness comparison using isolated child processes."""
+"""Paired, same-runner comparison using isolated child processes.
+
+A control compares the base with itself first. When identical binaries appear
+different, the runner is too noisy to judge the candidate.
+"""
+import argparse
 import json
 import math
 from pathlib import Path
@@ -6,6 +11,7 @@ import socket
 from statistics import median
 import sys
 
+from .auth_load import owned
 from .resources import run_server
 
 PAIRS = 7
@@ -30,7 +36,7 @@ def compare(pairs):
                 threshold=round(threshold, 4), paired_ms=pairs)
 
 
-def sample(binary):
+def liveness(binary):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -39,7 +45,18 @@ def sample(binary):
     return result["load_ms"]
 
 
-def measure(base, candidate):
+def authentication(binary):
+    """Complete synthetic code exchanges, including signing and logout."""
+    result = owned(binary, 100, 4, 0)
+    if result["failures"]:
+        raise ValueError("failed sessions")
+    return result["elapsed_ms"]
+
+
+WORKLOADS = {"liveness": liveness, "authentication": authentication}
+
+
+def paired(base, candidate, sample):
     sample(base)
     sample(candidate)
     pairs = []
@@ -52,14 +69,28 @@ def measure(base, candidate):
     return compare(pairs)
 
 
+def measure(base, candidate, sample=liveness):
+    control = paired(base, base, sample)
+    result = paired(base, candidate, sample)
+    # A control outside its own threshold, in either direction, voids the run.
+    spread = abs(control["median_ratio"] - 1)
+    if control["status"] != "no_regression" or spread > control["threshold"] - 1:
+        result["status"] = "inconclusive"
+    return {**result, "control": control}
+
+
 def main(args):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--workload", choices=sorted(WORKLOADS), default="liveness")
+    parser.add_argument("base", type=Path)
+    parser.add_argument("candidate", type=Path)
+    options = parser.parse_args(args)
     try:
-        base, candidate = args
-        result = measure(Path(base).resolve(), Path(candidate).resolve())
+        result = measure(options.base.resolve(), options.candidate.resolve(), WORKLOADS[options.workload])
     except (ValueError, OSError, RuntimeError):
         print('{"status":"measurement_failed"}')
         return 2
-    print(json.dumps(result, sort_keys=True))
+    print(json.dumps({"workload": options.workload, **result}, sort_keys=True))
     return int(result["status"] != "no_regression")
 
 

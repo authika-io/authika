@@ -24,14 +24,34 @@ class Regression(unittest.TestCase):
                 regression.compare(pairs)
 
     def test_alternation_and_redaction(self):
-        with patch.object(regression, "sample", side_effect=lambda name: 1 if name == "a" else 2) as run:
-            report = regression.measure("a", "b")
-            self.assertEqual(report["paired_ms"], [(1, 2)] * 7)
-            self.assertEqual([call.args[0] for call in run.call_args_list[:6]], list("ababba"))
+        calls = []
+
+        def sample(name):
+            calls.append(name)
+            return 1 if name == "a" else 2
+        report = regression.measure("a", "b", sample)
+        self.assertEqual(report["paired_ms"], [(1, 2)] * 7)
+        self.assertEqual(report["status"], "regression")
+        self.assertEqual(report["control"]["paired_ms"], [(1, 1)] * 7)
+        self.assertEqual(calls[:16], ["a"] * 16)
+        self.assertEqual(calls[16:22], list("ababba"))
         out = io.StringIO()
-        with patch.object(regression, "sample", side_effect=OSError("private")), redirect_stdout(out):
-            self.assertEqual(regression.main(["old", "new"]), 2)
+        with patch.dict(regression.WORKLOADS, liveness=lambda _: exec("raise OSError('private')")):
+            with redirect_stdout(out):
+                self.assertEqual(regression.main(["old", "new"]), 2)
         self.assertEqual(out.getvalue(), '{"status":"measurement_failed"}\n')
+
+    def test_noisy_control_voids_both_verdicts(self):
+        for drift in (0.7, 1.4):
+            for candidate in (1, 2):
+                # The base changes speed after its first control sample.
+                controls = [1, drift]
+                values = iter([1, 1] + sum(([a, b] if i % 2 == 0 else [b, a]
+                                            for i, (a, b) in enumerate([controls] * 7)), [])
+                              + [1, 1] + sum(([1, candidate] if i % 2 == 0 else [candidate, 1]
+                                              for i in range(7)), []))
+                report = regression.measure("a", "b", lambda _: next(values))
+                self.assertEqual(report["status"], "inconclusive")
 
 
 if __name__ == "__main__":
