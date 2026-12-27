@@ -73,3 +73,9 @@ and persistence before integration.
 
 Run `cargo test --locked -p iam-core analytics::tests` for replay, isolation,
 clock regression, expiry and capacity cases.
+
+## RFC F and G exercises
+
+The [plugin runtime](plugin-runtime.md) covers F with a sandbox, resource
+budgets and a publisher registry. The [agent guide](agent-identities.md)
+covers G and MCP tool authorization. Neither is linked into the server.

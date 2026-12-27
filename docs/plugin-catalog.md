@@ -3,7 +3,8 @@
 The [extension decision](adr/0004-keys-and-extensions.md) and
 [platform RFC](platform-rfcs.md) describe an isolated event transform.
 This in-memory catalog stores metadata only. It never loads a guest,
-executes a module, verifies a signature or opens host resources.
+executes a module, verifies a signature or opens host resources. The
+[plugin runtime](plugin-runtime.md) adds those steps in a separate crate.
 
 Provision one canonical catalog per realm and plugin UUID with a trusted
 manager. Authenticate and authorize each operation externally. Check realm
