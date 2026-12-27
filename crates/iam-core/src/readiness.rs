@@ -1,7 +1,10 @@
 //! Optional PostgreSQL connectivity for startup and readiness checks.
+use crate::postgres::pool::bounded;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::PgPool;
 use std::{fmt, time::Duration};
+
+const DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 pub struct Readiness(Option<PgPool>);
@@ -48,19 +51,25 @@ impl Readiness {
         }
         let pool = PgPoolOptions::new()
             .max_connections(1)
-            .acquire_timeout(Duration::from_secs(2))
+            .acquire_timeout(DEADLINE)
             .test_before_acquire(true)
             .connect_lazy_with(options.ssl_mode(PgSslMode::VerifyFull));
         Ok(Self(Some(pool)))
     }
 
     pub async fn ready(&self) -> bool {
-        // Acquisition includes either a fresh authenticated handshake or an
-        // idle connection ping within the same deadline. No unbounded query.
-        match &self.0 {
-            None => true,
-            Some(pool) => pool.acquire().await.is_ok(),
-        }
+        let Some(pool) = &self.0 else {
+            return true;
+        };
+        // One deadline covers the handshake or idle ping and the role query.
+        // A standby accepts connections but cannot issue or revoke sessions,
+        // and its reads may predate a revocation. Never route traffic to it.
+        let primary = bounded(pool, DEADLINE, async |connection| {
+            sqlx::query_scalar("SELECT NOT pg_is_in_recovery()")
+                .fetch_one(&mut **connection)
+                .await
+        });
+        primary.await.unwrap_or(false)
     }
 }
 

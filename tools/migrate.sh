@@ -1,10 +1,10 @@
 #!/bin/sh
-# Forward-only installer for the three versioned PostgreSQL migrations.
+# Forward-only installer for the four versioned PostgreSQL migrations.
 set -eu
 : "${PGDATABASE:?Set PGDATABASE explicitly before migrating}"
-target=${1-0003}
-if [ "$#" -gt 1 ] || { [ "$target" != 0001 ] && [ "$target" != 0002 ] && [ "$target" != 0003 ]; }; then
-    echo 'Usage: sh tools/migrate.sh [0001|0002|0003]' >&2
+target=${1-0004}
+if [ "$#" -gt 1 ] || { [ "$target" != 0001 ] && [ "$target" != 0002 ] && [ "$target" != 0003 ] && [ "$target" != 0004 ]; }; then
+    echo 'Usage: sh tools/migrate.sh [0001|0002|0003|0004]' >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -21,7 +21,10 @@ second=${second%% *}
 cp migrations/0003_sessions.sql "$work/three"
 third=$(sha256sum "$work/three")
 third=${third%% *}
-for file in two three; do
+cp migrations/0004_session_access.sql "$work/four"
+fourth=$(sha256sum "$work/four")
+fourth=${fourth%% *}
+for file in two three four; do
     if [ "$(head -n 1 "$work/$file")" != 'BEGIN;' ] || [ "$(tail -n 1 "$work/$file")" != 'COMMIT;' ]; then
         echo 'Unexpected migration transaction wrapper' >&2
         exit 1
@@ -31,7 +34,8 @@ done
 # Files are trusted repository SQL. Reject unexpected transaction boundaries.
 # Exclude only the exact PL/pgSQL block terminator from the transaction check.
 sed '/^[[:space:]]*END IF;$/d' "$work/three.body" > "$work/three.check"
-if grep -Ei '^[[:space:]]*(begin|commit|rollback|end|start[[:space:]]+transaction)[[:space:];]' "$work/one" "$work/two.body" "$work/three.check"; then
+sed '/^[[:space:]]*END IF;$/d' "$work/four.body" > "$work/four.check"
+if grep -Ei '^[[:space:]]*(begin|commit|rollback|end|start[[:space:]]+transaction)[[:space:];]' "$work/one" "$work/two.body" "$work/three.check" "$work/four.check"; then
     echo 'Unexpected transaction control in migration body' >&2
     exit 1
 fi
@@ -49,12 +53,14 @@ CREATE TABLE IF NOT EXISTS public.authika_migrations (
 SELECT (
     NOT EXISTS (SELECT FROM public.authika_migrations
                 WHERE version NOT BETWEEN 1 AND :target
-                   OR sha256 <> CASE version WHEN 1 THEN :'first' WHEN 2 THEN :'second' ELSE :'third' END)
+                   OR sha256 <> CASE version WHEN 1 THEN :'first' WHEN 2 THEN :'second'
+                                WHEN 3 THEN :'third' ELSE :'fourth' END)
     AND count(*) = coalesce(max(version), 0)
 ) AS valid,
 count(*) = 0 AS install_realms,
 count(*) < 2 AND :target >= 2 AS install_identities,
-count(*) < 3 AND :target = 3 AS install_sessions
+count(*) < 3 AND :target >= 3 AS install_sessions,
+count(*) < 4 AND :target = 4 AS install_session_access
 FROM public.authika_migrations
 \gset
 \if :valid
@@ -82,8 +88,15 @@ SQL
 
 INSERT INTO public.authika_migrations(version, sha256) VALUES (3, :'third');
 \endif
+\if :install_session_access
+SQL
+    cat "$work/four.body"
+    cat <<'SQL'
+
+INSERT INTO public.authika_migrations(version, sha256) VALUES (4, :'fourth');
+\endif
 SELECT version, sha256, applied_at FROM public.authika_migrations ORDER BY version;
 COMMIT;
 SQL
 } > "$work/plan.sql"
-psql -X -w -v ON_ERROR_STOP=1 -v target="$target" -v first="$first" -v second="$second" -v third="$third" -f "$work/plan.sql"
+psql -X -w -v ON_ERROR_STOP=1 -v target="$target" -v first="$first" -v second="$second" -v third="$third" -v fourth="$fourth" -f "$work/plan.sql"

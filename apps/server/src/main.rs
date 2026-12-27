@@ -1,22 +1,38 @@
 #![forbid(unsafe_code)]
 
+mod admission;
 mod config;
 mod correlation;
 mod error;
+mod lifecycle;
 mod metrics;
+mod trace;
 
-use axum::{response::IntoResponse, routing::get, Router};
+use admission::Admission;
+use axum::{middleware::from_fn_with_state, response::IntoResponse, routing::get, Router};
 use iam_core::readiness::Readiness;
-use std::future::IntoFuture;
+use lifecycle::Lifecycle;
+use std::{env::var_os, future::IntoFuture};
+use trace::Tracer;
 
+#[cfg(test)]
 fn app(probe: Readiness) -> Router {
+    service(
+        probe,
+        Lifecycle::default(),
+        Admission::default(),
+        Tracer::default(),
+    )
+}
+
+fn service(probe: Readiness, state: Lifecycle, gate: Admission, tracer: Tracer) -> Router {
     Router::new()
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/startup", get(|| async { "ok" }))
         .route(
             "/health/ready",
             get(move || async move {
-                if probe.ready().await {
+                if state.accepting() && probe.ready().await {
                     "ok".into_response()
                 } else {
                     error::unavailable()
@@ -25,29 +41,56 @@ fn app(probe: Readiness) -> Router {
         )
         .fallback(error::fallback)
         .method_not_allowed_fallback(error::method_not_allowed)
+        .layer(from_fn_with_state(gate, admission::admit))
+        .layer(from_fn_with_state(tracer, trace::observe))
         .layer(axum::middleware::from_fn(correlation::correlate))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = config::Config::load()?;
+    let state = Lifecycle::new(var_os("AUTHIKA_DRAIN_SECONDS"))?;
+    let gate = Admission::new(var_os("AUTHIKA_MAX_IN_FLIGHT"))?;
+    let tracing = trace::settings(
+        var_os("AUTHIKA_OTLP_ENDPOINT"),
+        var_os("AUTHIKA_TRACE_RATIO"),
+    )?;
     let probe = Readiness::new(settings.database_url.as_deref())?;
+    // Install handlers before the listener so an early signal is not lost.
+    let stop = state.listen()?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
-    let address = metrics::address(std::env::var_os("AUTHIKA_METRICS_BIND"))?;
-    if let Some(address) = address {
-        let internal = tokio::net::TcpListener::bind(address).await?;
-        let metrics = metrics::Metrics::default();
-        let service = app(probe).layer(axum::middleware::from_fn_with_state(
-            metrics.clone(),
-            metrics::observe,
-        ));
-        tokio::select! {
-            result = axum::serve(listener, service).into_future() => result?,
-            result = axum::serve(internal, metrics.listener()).into_future() => result?,
-        }
-    } else {
-        axum::serve(listener, app(probe)).await?;
+    let internal = match metrics::address(var_os("AUTHIKA_METRICS_BIND"))? {
+        Some(address) => Some(tokio::net::TcpListener::bind(address).await?),
+        None => None,
+    };
+    let (tracer, exporter) = Tracer::start(tracing);
+    let counts = metrics::Metrics::new(gate.clone(), tracer.clone());
+    let mut routes = service(probe, state, gate, tracer);
+    if internal.is_some() {
+        routes = routes.layer(from_fn_with_state(counts.clone(), metrics::observe));
     }
+    // Metrics stay available while draining and end with the process.
+    let scrape = async move {
+        match internal {
+            Some(listener) => axum::serve(listener, counts.listener()).await,
+            None => std::future::pending().await,
+        }
+    };
+    let (closing, closed) = tokio::sync::oneshot::channel::<()>();
+    let public = axum::serve(listener, routes).with_graceful_shutdown(async move {
+        stop.await;
+        drop(closing);
+    });
+    let deadline = async move {
+        let _ = closed.await;
+        tokio::time::sleep(lifecycle::FINISH).await;
+    };
+    tokio::select! {
+        result = public.into_future() => result?,
+        result = scrape => result?,
+        () = deadline => {}
+    }
+    exporter.finish().await;
     Ok(())
 }
 
@@ -74,6 +117,28 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 2).await.unwrap();
         assert_eq!(body.as_ref(), b"ok");
+    }
+
+    #[tokio::test]
+    async fn draining_fails_readiness_only() {
+        let state = Lifecycle::default();
+        let routes = service(
+            Readiness::new(None).unwrap(),
+            state.clone(),
+            Admission::default(),
+            Tracer::default(),
+        );
+        for (draining, expected) in [(false, 200), (true, 503)] {
+            if draining {
+                state.drain();
+            }
+            for (path, status) in [("live", 200), ("startup", 200), ("ready", expected)] {
+                let request = Request::get(format!("/health/{path}"));
+                let request = request.body(Body::empty()).unwrap();
+                let response = routes.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), status, "{path}");
+            }
+        }
     }
 
     #[tokio::test]
