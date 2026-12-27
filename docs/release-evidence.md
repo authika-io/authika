@@ -31,7 +31,7 @@ This table covers the M0 issues open on 2026-12-27.
 | #284 OAuth review | Mapping to RFC 9700 with downgrade, replay and redirect tests | Decisions on two open controls and an independent review |
 | #285 Cryptography review | [Inventory and five findings](security/cryptography.md) | A qualified reviewer and a managed signer |
 | #286 Tenant isolation audit | Eight mapped boundaries with negative tests | Verification by someone independent |
-| #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests | Timing comparison and deadlines on the real login path |
+| #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests, plus a header read deadline in the server | Timing comparison and a body deadline on the real login path, which does not exist yet |
 | #288 Dependency audit | Provenance, license and build checks with recorded exceptions | An owner and expiry for each exception |
 | #294 Key recovery | Lost, revoked and interrupted key tests | Merge review |
 | #298 Incident response | [Procedure and tabletop](security/incident-response.md) | Named responders and an observed exercise |

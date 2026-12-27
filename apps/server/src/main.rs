@@ -5,6 +5,7 @@ mod config;
 mod correlation;
 mod error;
 mod lifecycle;
+mod listener;
 mod metrics;
 mod trace;
 
@@ -12,7 +13,7 @@ use admission::Admission;
 use axum::{middleware::from_fn_with_state, response::IntoResponse, routing::get, Router};
 use iam_core::readiness::Readiness;
 use lifecycle::Lifecycle;
-use std::{env::var_os, future::IntoFuture, time::Duration};
+use std::{env::var_os, time::Duration};
 use trace::Tracer;
 
 /// Applies after the listener closes. Keep the orchestrator's kill deadline
@@ -81,7 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let (closing, closed) = tokio::sync::oneshot::channel::<()>();
-    let public = axum::serve(listener, routes).with_graceful_shutdown(async move {
+    let public = listener::serve(listener, routes, listener::HEADERS, async move {
         stop.await;
         drop(closing);
     });
@@ -90,7 +91,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::time::sleep(FINISH).await;
     };
     tokio::select! {
-        result = public.into_future() => result?,
+        () = public => {}
         result = scrape => result?,
         () = deadline => {}
     }

@@ -43,6 +43,16 @@ The server accepts a single canonical lowercase UUIDv4 or generates one.
 Request logs contain only event, method, status and request ID. Never supply
 sensitive data in an ID. The synthetic OIDC example runs separately.
 
+## Slow and idle clients
+
+The server closes a connection when complete request headers do not arrive
+within 30 seconds. Sending them slowly does not extend this deadline. It also
+applies to idle connections between requests, so keep the idle timeout of a
+proxy in front of the server below 30 seconds. A slow response is unaffected.
+No server route reads a request body. The first one that does needs its own
+deadline. The metrics listener and the examples have no header deadline. Run
+`cargo test --locked -p authika-server listener::tests` to check this behavior.
+
 ## Shutdown and overload
 
 On SIGTERM the server fails readiness, keeps serving for
