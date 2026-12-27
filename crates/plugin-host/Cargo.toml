@@ -15,4 +15,4 @@ uuid = { version = "=1.29.3", features = ["v4"] }
 wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [dev-dependencies]
-wat = "=1.254.2"
+wat = "=1.264.0"
