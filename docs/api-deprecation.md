@@ -68,3 +68,34 @@ python3 tests/docs_site.py
 
 Stable contract inventory, actual migration evidence and independent sign-off
 remain outstanding. A passing example alone cannot unblock production.
+
+## Compare a candidate with a trusted previous release
+
+Run the checker from a reviewed checkout using two immutable snapshots.
+Both need the API inventory, published specifications and support table.
+
+```sh
+python3 -B -m tools.release.transitions "$PREVIOUS" "$CANDIDATE" "$NOTICES"
+python3 -B tests/deprecation.py
+```
+
+The notices file is a private JSON object. Use an empty object when no
+stable contract breaks. For each breaking release, use its inventory key
+such as `demo/2.0.0`. The [synthetic test](../tests/deprecation.py)
+illustrates the fields.
+
+- Copy `previous` and `candidate` from the exact version hashes in the
+  respective inventories. Record the first affected release in `deprecated`.
+- Give UTC dates for the reference notice, release notes, available
+  replacement and proposed removal in `reference`, `notes`, `replacement`
+  and `removal`. The last prerequisite starts the 180-day window.
+- List sorted compatibility findings in `changes`. Supply SHA-256 references
+  under `evidence` for `reference`, `notes`, `migration`, `realm_checks` and
+  `rollback`. Use the prefix `sha256:` and 64 lowercase hexadecimal digits.
+
+The checker rejects rewritten history, shortened support periods and
+missing or stale notices. A breaking major transition requires the source
+version to have been published previously. Check one major transition at
+a time. Reviewers must verify the referenced bytes, actual publication
+dates, authorization behavior and recovery results independently. The
+tool cannot establish those facts or approve a release.
