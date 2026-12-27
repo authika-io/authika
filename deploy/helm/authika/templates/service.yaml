@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "authika.name" . }}
+  labels: {{- include "authika.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "authika.selector" . | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.service.port }}, targetPort: http}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "authika.name" . }}
+  labels: {{- include "authika.labels" . | nindent 4 }}
+automountServiceAccountToken: false
