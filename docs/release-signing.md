@@ -34,8 +34,10 @@ Human approval required for signing identity, permissions, tool versions, public
 [The workflow](../.github/workflows/release.yml) prepares an unsigned draft. It
 cannot publish. A maintainer must review and publish the draft by hand.
 
-1. Protect the `release` environment with required reviewers. The workflow
-   stops if none are configured.
+1. Protect the `release` environment with the project owner as required reviewer.
+   The owner approves every release. Leave "Prevent self-review" off while there
+   is one maintainer, or the owner cannot approve a run they started. The
+   workflow stops if no reviewer is configured.
 2. Start the reproducibility workflow by hand on main and note its run ID.
 3. Start the release workflow on main with the workspace version and that ID.
 4. The first job requires the newest run of every main workflow at this commit
