@@ -1,10 +1,10 @@
 # Backward compatibility (#302)
 
-Proposed for maintainer approval. Authika is pre-alpha. The current health
+Approved by the project owner, GitHub `walidjlidi`, on 2026-12-27. Authika is pre-alpha. The current health
 API and synthetic issuer are development fixtures. No production upgrade
 path or mixed-version cluster is certified.
 
-## Proposed stable contract
+## Stable contract
 
 Starting with 1.0, identify stable interfaces and supported source versions
 in the release notes. Within one supported major line, a client or operator
