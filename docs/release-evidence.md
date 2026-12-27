@@ -32,7 +32,7 @@ This table covers the M0 issues open on 2026-12-27.
 | #285 Cryptography review | [Inventory and five findings](security/cryptography.md) | A qualified reviewer and a managed signer |
 | #286 Tenant isolation audit | Eight mapped boundaries with negative tests | Verification by someone independent |
 | #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests, plus a header read deadline in the server | Timing comparison and a body deadline on the real login path, which does not exist yet |
-| #288 Dependency audit | Provenance, license and build checks. The project owner holds all [exceptions](security/supply-chain.md) until 2027-06-30. | Merge review |
+| #288 Dependency audit | Provenance, license and build checks. The project owner holds all [exceptions](security/supply-chain.md) until 2027-06-30. | None, closed on 2026-12-27 |
 | #294 Key recovery | Lost, revoked and interrupted key tests | Merge review |
 | #298 Incident response | [Procedure and tabletop](security/incident-response.md) | Named responders and an observed exercise |
 | #299 Disclosure | [Policy](security/disclosure.md), private reporting enabled | A test report from outside and confirmed response targets |
@@ -54,7 +54,7 @@ This table covers the M0 issues open on 2026-12-27.
 |---|---|---|
 | #300 Deployment guide | [Guide](production.md) and disposable TLS deployment | Merge review |
 | #301 Upgrade and rollback | [Migration drill](migrations.md), restart test and failback | A rehearsal between two released versions |
-| #302 Compatibility policy | [Proposed policy](backward-compatibility.md) and restart test | Maintainer approval |
-| #303 API deprecation | [Proposed policy](api-deprecation.md) and schedule check | Maintainer approval |
-| #304 Support policy | [Proposed policy](support-policy.md) and table check | Maintainer approval of the periods |
+| #302 Compatibility policy | [Approved policy](backward-compatibility.md) and restart test | Merge review |
+| #303 API deprecation | [Approved policy](api-deprecation.md) and schedule check | Merge review |
+| #304 Support policy | [Approved policy](support-policy.md) without long-term lines and table check | Merge review |
 | #305 Sizing | [Measured baselines](sizing.md) with commands | Merge review |

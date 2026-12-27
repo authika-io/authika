@@ -1,6 +1,6 @@
 # Public API deprecation (#303)
 
-Proposed for maintainer approval. Authika is pre-alpha. No API is declared
+Approved by the project owner, GitHub `walidjlidi`, on 2026-12-27. Authika is pre-alpha. No API is declared
 stable or scheduled for removal here. This policy applies to explicitly
 stable public server endpoints, methods, fields and documented behavior
 starting with 1.0.0. Label previews and demos separately in each version's
