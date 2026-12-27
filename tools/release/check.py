@@ -16,7 +16,7 @@ GATES = {
     "oidc": {"suite_version", "plan", "results", "exclusions"},
     "recovery": {"objectives", "timings", "integrity", "disabled_users", "rollback"},
     "upgrade": {"schema", "tenant_counts", "replay", "compatibility", "fallback", "clean_install", "interoperability", "regression"},
-    "artifacts": {"amd64", "arm64", "scans", "signatures", "provenance", "verification"},
+    "artifacts": {"amd64", "arm64", "scans", "signatures", "provenance", "verification", "dependency_decisions"},
 }
 SCOPE = {"commit", "image", "sbom"}
 

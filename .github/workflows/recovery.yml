@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B tests/supply_chain.py
+      - run: python3 -B tests/candidate.py
       - run: python3 -B tests/bundle.py
       - run: python3 -B tests/support.py
       - run: python3 -B tests/controls.py
