@@ -19,6 +19,37 @@ MAXIMUM = 4
 SLOTS = 12
 
 
+def saturate(slots):
+    """Shell script that evicts other clients until its own sessions hold every slot.
+
+    The evicting session connects first, while slots are still free. It prints
+    the number of slots held. All sessions end by themselves after a minute.
+    """
+    held = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'holder'"
+    evict = ("DO 'BEGIN FOR n IN 1..200 LOOP PERFORM pg_stat_clear_snapshot(); "
+             f"EXIT WHEN ({held}) = {slots}; "
+             "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity "
+             "WHERE backend_type = 'client backend' AND application_name <> 'holder'; "
+             "PERFORM pg_sleep(0.05); END LOOP; END'")
+    # Double the quotes inside the DO body, but not the ones around it.
+    evict = "DO '" + evict[4:-1].replace("'", "''") + "'"
+    return f"""export PGAPPNAME=holder PGUSER=postgres PGDATABASE=authika
+rm -f /tmp/held
+until [ -s /tmp/held ]; do
+  psql -qAt -c "SELECT 'connected'" -c "{evict}" -c "{held}" -c 'SELECT pg_sleep(60)' > /tmp/held 2>/dev/null &
+  sleep 0.5
+done
+for n in $(seq {slots - 1}); do
+  (until psql -qc 'SELECT pg_sleep(60)'; do sleep 0.02; done) > /dev/null 2>&1 &
+done
+for n in $(seq 150); do
+  [ "$(wc -l < /tmp/held)" -ge 2 ] && break
+  sleep 0.1
+done
+sed -n 2p /tmp/held
+"""
+
+
 class Autoscaling(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -88,12 +119,10 @@ class Autoscaling(unittest.TestCase):
         lab = self.lab
         until(lambda: self.desired() == len(lab.ready("authika")) == 2, 90, "two replicas")
         restarts = lab.restarts("authika")
-        # Hold every slot. Holders retry, so they also take the slots that the
-        # replaced pods give back.
-        lab.k("exec", "deployment/db", "--", "sh", "-c",
-              f"for n in $(seq {SLOTS}); do (for t in $(seq 60); do "
-              "psql -U postgres -d authika -qc 'select pg_sleep(40)' && break; sleep 0.1; "
-              "done) >/dev/null 2>&1 & done; sleep 1")
+        # Own every slot before replacing pods. Otherwise a replacement can win
+        # the slot that an old pod gives back and become ready.
+        held = lab.k("exec", "deployment/db", "--", "sh", "-c", saturate(SLOTS)).stdout
+        self.assertEqual(held.strip(), str(SLOTS))
         for pod in lab.pods("authika"):
             lab.k("delete", "pod", pod["metadata"]["name"], "--wait=false")
         with self.subTest("saturation does not add pods"):
