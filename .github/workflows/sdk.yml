@@ -32,3 +32,4 @@ jobs:
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"
           python -B tests/sdk_live.py "$clients"
+          python -B tests/sdk_contract_live.py "$clients"

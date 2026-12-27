@@ -77,6 +77,6 @@ python -B tests/admin_api.py
 
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a
 rotating issuer and the administration example, and compares their generated
-files. Build them first, with Go binaries `live` and `live-admin`. CI does not
-run it yet, because the commits in `tests/sdk.lock` predate these clients.
-Add it to the SDK workflow when those pins move.
+files. `tests/build-sdks.sh` prepares them. The SDK workflow runs this check
+against the commits in `tests/sdk.lock`. It does not cover the private Rust
+SDK, which CI cannot fetch. Run that one locally.
