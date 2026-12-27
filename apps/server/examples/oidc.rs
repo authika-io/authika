@@ -35,6 +35,8 @@ mod signing;
 
 const DEFAULT_PORT: u16 = 8081;
 const CALLBACK: &str = "http://127.0.0.1:9000/callback";
+// RFC 8252 section 7.1 private-use scheme for the synthetic mobile clients.
+const NATIVE_CALLBACK: &str = "io.authika.demo:/callback";
 type Tenant = Arc<Realm>;
 type Error = (StatusCode, Json<HashMap<&'static str, &'static str>>);
 fn error(name: &'static str) -> Error {
@@ -50,16 +52,38 @@ struct Realm {
     limits: limits::Budgets,
     issuer: String,
     client: String,
+    native: String,
     user: String,
     accounts: Option<services::Accounts>,
     signing: Mutex<signing::Keys>,
     store: Mutex<Store>,
+}
+impl Realm {
+    // Each public client has exactly one registered callback.
+    fn callback(&self, client: &str) -> Option<&'static str> {
+        if client == self.client {
+            Some(CALLBACK)
+        } else if client == self.native {
+            Some(NATIVE_CALLBACK)
+        } else {
+            None
+        }
+    }
+
+    fn principal(&self, client: &str) -> Principal {
+        if client == self.native {
+            Principal::Native
+        } else {
+            Principal::Client
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Principal {
     Realm,
     User,
     Client,
+    Native,
 }
 
 #[derive(Default)]
@@ -79,6 +103,7 @@ struct Code {
 }
 struct Session {
     subject: String,
+    client: String,
     scope: String,
     issued_from: String,
     access: String,
@@ -97,9 +122,16 @@ impl Session {
     }
 }
 impl Store {
-    // Each demo realm has one user and one public client. Browser grants
-    // depend on both. Serialize changes with issuance and refresh.
-    fn set_enabled(&mut self, principal: Principal, enabled: bool) {
+    fn blocks(&self, client: Principal) -> bool {
+        [Principal::Realm, Principal::User, client]
+            .iter()
+            .any(|principal| self.disabled.contains(principal))
+    }
+
+    // Each demo realm has one user, one web client and one native client.
+    // A grant depends on the user and its own client. Serialize changes with
+    // issuance and refresh.
+    fn set_enabled(&mut self, realm: &Realm, principal: Principal, enabled: bool) {
         if enabled {
             self.disabled.remove(&principal);
         } else {
@@ -107,8 +139,12 @@ impl Store {
             if principal == Principal::Realm {
                 self.service_tokens.clear();
             }
-            self.codes.clear();
-            self.sessions.clear();
+            let ends = |client: &str| match principal {
+                Principal::Realm | Principal::User => true,
+                Principal::Client | Principal::Native => realm.principal(client) == principal,
+            };
+            self.codes.retain(|_, code| !ends(&code.client));
+            self.sessions.retain(|session| !ends(&session.client));
         }
     }
 
@@ -203,8 +239,10 @@ async fn authorize(
 ) -> Result<Redirect, Error> {
     // Missing or duplicate fields must never trigger a redirect or expose parser diagnostics.
     let Query(q) = query.map_err(|_| error("invalid_request"))?;
-    if q.client_id != r.client
-        || q.redirect_uri != CALLBACK
+    let callback = r
+        .callback(&q.client_id)
+        .ok_or_else(|| error("invalid_request"))?;
+    if q.redirect_uri != callback
         || q.response_type != "code"
         || q.scope != "openid"
         || q.state.is_empty()
@@ -216,7 +254,7 @@ async fn authorize(
         return Err(error("invalid_request"));
     }
     let mut store = r.store.lock().unwrap();
-    if !store.disabled.is_empty() {
+    if store.blocks(r.principal(&q.client_id)) {
         return Err(error("access_denied"));
     }
     let now = Instant::now();
@@ -239,7 +277,7 @@ async fn authorize(
             until: now + Duration::from_secs(60),
         },
     );
-    let mut url = Url::parse(CALLBACK).unwrap();
+    let mut url = Url::parse(callback).unwrap();
     url.query_pairs_mut()
         .append_pair("code", &code)
         .append_pair("state", &q.state)
@@ -280,9 +318,10 @@ async fn token(
     form: Result<Form<Exchange>, FormRejection>,
 ) -> Result<Json<Tokens>, Error> {
     let Form(q) = form.map_err(|_| error("invalid_request"))?;
-    if Some(&r.client) != q.client_id.as_ref() {
-        return Err(error("invalid_client"));
-    }
+    let client = q
+        .client_id
+        .filter(|id| r.callback(id).is_some())
+        .ok_or_else(|| error("invalid_client"))?;
     match q.grant_type.as_str() {
         "authorization_code" if q.refresh_token.is_some() => return Err(error("invalid_request")),
         "refresh_token"
@@ -299,7 +338,7 @@ async fn token(
     let now = Instant::now();
     store.prune(now);
     let invalid = || error("invalid_grant");
-    if !store.disabled.is_empty() {
+    if store.blocks(r.principal(&client)) {
         return Err(invalid());
     }
     let mut tokens = Tokens {
@@ -315,7 +354,7 @@ async fn token(
             let code = store.consume_code(&id).ok_or_else(invalid)?;
             let v = q.code_verifier.ok_or_else(invalid)?;
             if code.subject != r.user
-                || code.client != r.client
+                || code.client != client
                 || q.redirect_uri.as_deref() != Some(code.redirect.as_str())
                 || !(43..=128).contains(&v.len())
                 || !v
@@ -347,7 +386,7 @@ async fn token(
                     &Claims {
                         iss: &r.issuer,
                         sub: &r.user,
-                        aud: &r.client,
+                        aud: &client,
                         nonce: code.nonce,
                         iat,
                         exp: iat + 120,
@@ -358,6 +397,7 @@ async fn token(
             );
             store.sessions.push(Session {
                 subject: r.user.clone(),
+                client,
                 scope: "openid".into(),
                 issued_from: id,
                 access: tokens.access_token.clone(),
@@ -370,14 +410,18 @@ async fn token(
         }
         "refresh_token" => {
             let old = q.refresh_token.ok_or_else(invalid)?;
-            if let Some(i) = store.sessions.iter().position(|s| s.used.contains(&old)) {
+            if let Some(i) = store
+                .sessions
+                .iter()
+                .position(|s| s.client == client && s.used.contains(&old))
+            {
                 store.sessions.swap_remove(i);
                 return Err(invalid());
             }
             let s = store
                 .sessions
                 .iter_mut()
-                .find(|s| s.refresh == old)
+                .find(|s| s.client == client && s.refresh == old)
                 .ok_or_else(invalid)?;
             if s.used.len() >= 100 || s.until.duration_since(now).as_secs() < 120 {
                 return Err(invalid());
@@ -402,7 +446,7 @@ struct Revocation {
     _hint: Option<String>,
 }
 
-// RFC 7009 subset for the single registered public client in each realm.
+// RFC 7009 subset for the registered public clients in each realm.
 async fn revoke(
     State(r): State<Tenant>,
     headers: HeaderMap,
@@ -413,11 +457,14 @@ async fn revoke(
         return Err(error("invalid_request"));
     }
     let mut store = r.store.lock().unwrap();
-    if q.client_id.as_ref() != Some(&r.client)
-        || headers.contains_key("authorization")
+    let client = q
+        .client_id
+        .filter(|id| r.callback(id).is_some())
+        .ok_or_else(|| error("invalid_client"))?;
+    if headers.contains_key("authorization")
         || q.client_secret.is_some()
         || store.disabled.contains(&Principal::Realm)
-        || store.disabled.contains(&Principal::Client)
+        || store.disabled.contains(&r.principal(&client))
     {
         return Err(error("invalid_client"));
     }
@@ -426,14 +473,20 @@ async fn revoke(
     // Ignore hints. Include spent refresh tokens so that rotation racing
     // revocation cannot leave a surviving successor to a revoked grant.
     store.sessions.retain(|s| {
-        !(s.refresh == q.token
-            || s.used.contains(&q.token)
-            || (s.access_exp > now && s.access == q.token))
+        s.client != client
+            || !(s.refresh == q.token
+                || s.used.contains(&q.token)
+                || (s.access_exp > now && s.access == q.token))
     });
     Ok(StatusCode::OK)
 }
 
-fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<String, StatusCode> {
+fn access(
+    r: &Realm,
+    h: HeaderMap,
+    logout: bool,
+    client: Option<&str>,
+) -> Result<String, StatusCode> {
     if h.get_all("authorization").iter().count() != 1 {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -445,14 +498,14 @@ fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<String, StatusCode> {
     let mut store = r.store.lock().unwrap();
     let now = Instant::now();
     store.prune(now);
-    if !store.disabled.is_empty() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
     let i = store
         .sessions
         .iter()
-        .position(|s| s.accepts(r, value, now))
+        .position(|s| s.accepts(r, value, now) && client.is_none_or(|id| s.client == id))
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if store.blocks(r.principal(&store.sessions[i].client)) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let subject = store.sessions[i].subject.clone();
     if logout {
         store.sessions.swap_remove(i);
@@ -463,7 +516,7 @@ async fn userinfo(
     State(r): State<Tenant>,
     h: HeaderMap,
 ) -> Result<Json<HashMap<&'static str, String>>, Challenge> {
-    let subject = access(&r, h, false).map_err(Challenge)?;
+    let subject = access(&r, h, false, None).map_err(Challenge)?;
     Ok(Json(HashMap::from([("sub", subject)])))
 }
 
@@ -508,14 +561,14 @@ async fn logout(
     if uri.query().is_some() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let response = match (q.client_id, q.post_logout_redirect_uri) {
+    let response = match (q.client_id.as_deref(), q.post_logout_redirect_uri) {
         (None, None) => StatusCode::NO_CONTENT.into_response(),
         (Some(client), Some(target)) if client == r.client && target == CALLBACK => {
             Redirect::to(CALLBACK).into_response()
         }
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    access(&r, h, true)?;
+    access(&r, h, true, q.client_id.as_deref())?;
     Ok(response)
 }
 #[cfg(test)]
@@ -535,6 +588,7 @@ fn fixture_at(name: &str, port: u16) -> Tenant {
         limits: limits::Budgets::new(),
         issuer: format!("http://127.0.0.1:{port}/{name}"),
         client: format!("{name}-web"),
+        native: format!("{name}-native"),
         user: format!("{name}-alice"),
         accounts: None,
         signing: Mutex::new(signing),
@@ -596,12 +650,17 @@ fn operate(line: &str, east: &Realm, west: &Realm) -> Result<(), ()> {
         Some("realm") => Principal::Realm,
         Some(id) if id == realm.user => Principal::User,
         Some(id) if id == realm.client => Principal::Client,
+        Some(id) if id == realm.native => Principal::Native,
         _ => return Err(()),
     };
     if args.next().is_some() {
         return Err(());
     }
-    realm.store.lock().unwrap().set_enabled(principal, enabled);
+    realm
+        .store
+        .lock()
+        .unwrap()
+        .set_enabled(realm, principal, enabled);
     Ok(())
 }
 
@@ -716,19 +775,19 @@ mod tests {
                 "authorization",
                 format!("Bearer {}", tokens.access_token).parse().unwrap(),
             );
-            assert!(access(&east, headers.clone(), false).is_ok());
+            assert!(access(&east, headers.clone(), false, None).is_ok());
             let mut duplicate = headers.clone();
             duplicate.append("authorization", "Bearer other".parse().unwrap());
             assert_eq!(
-                access(&east, duplicate, false),
+                access(&east, duplicate, false, None),
                 Err(StatusCode::UNAUTHORIZED)
             );
             let pending = start(&east).await.unwrap();
             operate(&format!("disable east {id}"), &east, &west).unwrap();
             assert!(start(&east).await.is_err());
-            assert!(access(&east, headers.clone(), false).is_err());
+            assert!(access(&east, headers.clone(), false, None).is_err());
             operate(&format!("enable east {id}"), &east, &west).unwrap();
-            assert!(access(&east, headers, false).is_err());
+            assert!(access(&east, headers, false, None).is_err());
             assert!(token(state.clone(), exchange(&east, pending))
                 .await
                 .is_err());
@@ -846,7 +905,7 @@ mod tests {
             }
             for logout in [false, true] {
                 assert_eq!(
-                    access(&realm, h.clone(), logout),
+                    access(&realm, h.clone(), logout, None),
                     Err(StatusCode::UNAUTHORIZED)
                 );
             }
@@ -856,7 +915,146 @@ mod tests {
         session.scope = "openid".into();
         session.access_exp = Instant::now();
         drop(store);
-        assert_eq!(access(&realm, h, false), Err(StatusCode::UNAUTHORIZED));
+        assert_eq!(
+            access(&realm, h, false, None),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+
+    #[tokio::test]
+    async fn native_clients_keep_their_own_callback_grants_and_lifecycle() {
+        use tower::ServiceExt;
+        let east = fixture("east");
+        let west = fixture("west");
+        // The registered pair is the only accepted combination.
+        for (client, redirect, accepted) in [
+            ("east-native", NATIVE_CALLBACK, true),
+            ("east-native", CALLBACK, false),
+            ("east-web", NATIVE_CALLBACK, false),
+            ("west-native", NATIVE_CALLBACK, false),
+            ("east-native", "io.authika.demo://callback", false),
+            ("east-native", "io.authika.demo:/callback/", false),
+        ] {
+            let query = Request {
+                client_id: client.into(),
+                redirect_uri: redirect.into(),
+                response_type: "code".into(),
+                scope: "openid".into(),
+                state: random(),
+                nonce: random(),
+                code_challenge_method: "S256".into(),
+                code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+            };
+            let result = authorize(State(east.clone()), Ok(Query(query))).await;
+            assert_eq!(result.is_ok(), accepted, "{client} {redirect}");
+            if let Ok(redirect) = result {
+                let location = redirect.into_response().headers()["location"].clone();
+                assert!(location
+                    .to_str()
+                    .unwrap()
+                    .starts_with("io.authika.demo:/callback?code="));
+            }
+        }
+        let native = |code: &str, client: &str| {
+            Ok(Form(Exchange {
+                client_id: Some(client.into()),
+                scope: None,
+                grant_type: "authorization_code".into(),
+                code: Some(code.into()),
+                redirect_uri: Some(NATIVE_CALLBACK.into()),
+                code_verifier: Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into()),
+                refresh_token: None,
+            }))
+        };
+        let refresh = |token: &str, client: &str| {
+            Ok(Form(Exchange {
+                client_id: Some(client.into()),
+                scope: None,
+                grant_type: "refresh_token".into(),
+                code: None,
+                redirect_uri: None,
+                code_verifier: None,
+                refresh_token: Some(token.into()),
+            }))
+        };
+        let state = State(east.clone());
+        let code = east
+            .store
+            .lock()
+            .unwrap()
+            .codes
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        let Json(mobile) = token(state.clone(), native(&code, "east-native"))
+            .await
+            .unwrap();
+        let web_code = start(&east).await.unwrap();
+        let Json(web) = token(state.clone(), exchange(&east, web_code))
+            .await
+            .unwrap();
+        // Another client can neither refresh nor revoke the grant.
+        assert!(
+            token(state.clone(), refresh(&mobile.refresh_token, "east-web"))
+                .await
+                .is_err()
+        );
+        let revocation = |token: &str, client: &str| {
+            Ok(Form(Revocation {
+                client_id: Some(client.into()),
+                token: token.into(),
+                client_secret: None,
+                _hint: None,
+            }))
+        };
+        let foreign = revocation(&mobile.refresh_token, "east-web");
+        assert!(revoke(state.clone(), HeaderMap::new(), foreign)
+            .await
+            .is_ok());
+        assert_eq!(east.store.lock().unwrap().sessions.len(), 2);
+        let Json(mobile) = token(state.clone(), refresh(&mobile.refresh_token, "east-native"))
+            .await
+            .unwrap();
+        // A web logout redirect cannot end a native session.
+        let logout = |client: &str, bearer: &str| {
+            axum::http::Request::post("/logout")
+                .header("authorization", format!("Bearer {bearer}"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(axum::body::Body::from(format!(
+                    "client_id={client}&post_logout_redirect_uri=http%3A%2F%2F127.0.0.1%3A9000%2Fcallback"
+                )))
+                .unwrap()
+        };
+        for (client, status) in [
+            ("east-web", StatusCode::UNAUTHORIZED),
+            ("east-native", StatusCode::BAD_REQUEST),
+        ] {
+            let response = routes(east.clone())
+                .oneshot(logout(client, &mobile.access_token))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
+        // Disabling one client ends only its own grants.
+        operate("disable east east-native", &east, &west).unwrap();
+        assert!(
+            token(state.clone(), refresh(&mobile.refresh_token, "east-native"))
+                .await
+                .is_err()
+        );
+        let Json(web) = token(state.clone(), refresh(&web.refresh_token, "east-web"))
+            .await
+            .unwrap();
+        operate("enable east east-native", &east, &west).unwrap();
+        assert!(
+            token(state.clone(), refresh(&mobile.refresh_token, "east-native"))
+                .await
+                .is_err()
+        );
+        let own = revocation(&web.refresh_token, "east-web");
+        assert!(revoke(state, HeaderMap::new(), own).await.is_ok());
+        assert!(east.store.lock().unwrap().sessions.is_empty());
     }
 
     #[test]
@@ -880,6 +1078,7 @@ mod tests {
         for (until, idle) in [(now, later), (later, now), (later, later)] {
             store.sessions.push(Session {
                 subject: "east-alice".into(),
+                client: "east-web".into(),
                 scope: "openid".into(),
                 issued_from: random(),
                 access: random(),

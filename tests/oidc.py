@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import jwt
 
 CALLBACK = "http://127.0.0.1:9000/callback"
+NATIVE_CALLBACK = "io.authika.demo:/callback"
 ISSUER = "http://127.0.0.1:8081/east"
 
 
@@ -243,6 +244,43 @@ def test_refresh_against_revocation(realm):
         assert json.loads(body) == {"error": "invalid_grant"}
 
 
+def test_native_client(realm):
+    params, verifier = authorization(realm)
+    params |= dict(client_id=realm + "-native", redirect_uri=NATIVE_CALLBACK)
+    endpoint = f"/{realm}/authorize?"
+    other = "west" if realm == "east" else "east"
+    for override in (dict(redirect_uri=CALLBACK), dict(client_id=realm + "-web"),
+                     dict(client_id=other + "-native"),
+                     dict(redirect_uri="io.authika.demo://callback"),
+                     dict(redirect_uri="IO.authika.demo:/callback"),
+                     dict(redirect_uri=NATIVE_CALLBACK + "?next=1")):
+        request(endpoint + urlencode(params | override), status=400, error="invalid_request")
+
+    def sign_in():
+        location = request(endpoint + urlencode(params), status=303)
+        assert location._replace(query="").geturl() == NATIVE_CALLBACK
+        return dict(client_id=params["client_id"], code=parse_qs(location.query)["code"][0],
+                    grant_type="authorization_code", code_verifier=verifier,
+                    redirect_uri=NATIVE_CALLBACK)
+
+    token, revoke = f"/{realm}/token", f"/{realm}/revoke"
+    web = dict(client_id=realm + "-web", redirect_uri=CALLBACK)
+    form = sign_in()
+    request(token, form | web, status=400, error="invalid_grant")
+    request(token, form, status=400, error="invalid_grant")
+    tokens = request(token, sign_in())
+    claims = jwt.decode(tokens["id_token"], options={"verify_signature": False})
+    assert claims["aud"] == params["client_id"]
+    renewal = dict(client_id=params["client_id"], grant_type="refresh_token",
+                   refresh_token=tokens["refresh_token"])
+    request(token, renewal | dict(client_id=realm + "-web"), status=400, error="invalid_grant")
+    request(revoke, dict(client_id=realm + "-web", token=tokens["refresh_token"]))
+    tokens = request(token, renewal)
+    request(f"/{realm}/userinfo", bearer=tokens["access_token"])
+    request(revoke, dict(client_id=params["client_id"], token=tokens["refresh_token"]))
+    request(f"/{realm}/userinfo", bearer=tokens["access_token"], status=401)
+
+
 def test_flow():
     for realm in ("east", "west"):
         test_pkce(realm)
@@ -251,6 +289,7 @@ def test_flow():
         test_refresh_against_revocation(realm)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(test_callbacks, ("east", "west")))
+        list(pool.map(test_native_client, ("east", "west")))
     metadata = request("/east/.well-known/openid-configuration")
     assert metadata["issuer"] == ISSUER and metadata["jwks_uri"] == ISSUER + "/keys"
     bad, _ = grant()

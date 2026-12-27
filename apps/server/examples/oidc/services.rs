@@ -213,10 +213,12 @@ pub(super) async fn inspect(
     store.prune(now);
     let identity = if store.service_tokens.contains_key(&q.token) {
         Some((accounts.service.id.as_str(), READ))
-    } else if store.sessions.iter().any(|s| s.accepts(&r, &q.token, now)) {
-        Some((r.client.as_str(), "openid"))
     } else {
-        None
+        store
+            .sessions
+            .iter()
+            .find(|s| s.accepts(&r, &q.token, now))
+            .map(|s| (s.client.as_str(), "openid"))
     };
     let (client_id, scope) = identity.unzip();
     Json(Report {
@@ -229,13 +231,14 @@ pub(super) async fn inspect(
 
 #[test]
 fn expiry_and_realm_disable_invalidate_machine_grants() {
+    let realm = fixture("east");
     let mut store = Store::default();
     let now = Instant::now();
     store.service_tokens.insert(random(), now);
     store.service_tokens.insert(random(), now + TTL);
     store.prune(now);
     assert_eq!(store.service_tokens.len(), 1);
-    store.set_enabled(Principal::Realm, false);
-    store.set_enabled(Principal::Realm, true);
+    store.set_enabled(&realm, Principal::Realm, false);
+    store.set_enabled(&realm, Principal::Realm, true);
     assert!(store.service_tokens.is_empty());
 }
