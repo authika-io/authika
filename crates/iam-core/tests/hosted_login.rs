@@ -1,4 +1,5 @@
 use iam_core::{
+    branding::{Applied, Theme},
     flow::{
         authentication::{Minimum, Policy, Provider, RealmAuthentication},
         login::{Branding, Login},
@@ -92,6 +93,30 @@ fn broker_login_keeps_required_mfa_and_rejects_replayed_steps() {
         )
         .is_err());
     let html = login.render(&auth, Active, &catalog, binding).unwrap();
+    // A theme changes appearance only. The required security notice stays.
+    let settings = [
+        ("text", "#1a1a1a"),
+        ("background", "#fafafa"),
+        ("accent", "#0b5cad"),
+        ("on_accent", "#ffffff"),
+        ("font", "serif"),
+    ];
+    let applied = Applied {
+        theme: Theme::parse(&settings).unwrap(),
+        logo: None,
+    };
+    let themed = login
+        .render_branded(&auth, Active, &catalog, binding, applied)
+        .unwrap();
+    let (start, end) = (
+        themed.find("<style>").unwrap(),
+        themed.find("</style>").unwrap() + "</style>".len(),
+    );
+    assert!(themed[start..end].contains("#fafafa"));
+    assert_eq!(format!("{}{}", &themed[..start], &themed[end..]), html);
+    assert!(login
+        .render_branded(&auth, Disabled, &catalog, binding, applied)
+        .is_err());
     for text in [
         "O&#39;Neil",
         "Continuer avec B &amp; C",
