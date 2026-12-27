@@ -31,10 +31,13 @@ not a clearance search and not legal advice.
 
 | Place searched | Query | Result |
 |---|---|---|
-| Web search | Authika, Authica, Autika, Autheka | No other product named Authika |
+| Web search, including apps and social accounts | Authika, Authica, Autika, Autheka | No other product named Authika |
 | crates.io, PyPI, npm | authika | Name not taken |
 | Docker Hub | authika | No public images. Ownership of the name not established |
 | GitHub repositories | authika in name | Only this organization's repositories |
+| RubyGems, NuGet | authika | Name not taken |
+| Web search for French companies | Authika | No exact match. Authica in Paris is an active hairdresser, Authentika in Lyon a closed one. Authiaka in Bordeaux was not checked further. |
+| Ten domains, from .com and .io to .fr and .eu | authika | None answered with a website. They may still be registered. |
 
 Not completed: direct searches in WIPO, TMview, EUIPO, USPTO and national
 registers, company names, domain ownership, and any image search for the logo.
