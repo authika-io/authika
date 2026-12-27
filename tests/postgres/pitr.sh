@@ -93,7 +93,7 @@ for _ in {1..100}; do
     sleep 0.1
 done
 test "$(sql 5503 -c "SELECT string_agg(login, ',' ORDER BY login) FROM users")" = 'before-backup,replayed'
-test "$(sql 5503 -c 'SELECT count(*) FROM authika_migrations')" = 3
+test "$(sql 5503 -c 'SELECT count(*) FROM authika_migrations')" = "$(find migrations -name '*.sql' | wc -l)"
 sql 5503 -c "INSERT INTO users(realm_id,id,login) VALUES ('70000000-0000-4000-8000-000000000001',gen_random_uuid(),'accepted')" >/dev/null
 recovery=$(($(now_ms) - impact))
 gap=$(run grep -oE 'last completed transaction was at log time .*' /tmp/recovered.log | tail -n 1)

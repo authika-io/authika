@@ -8,7 +8,7 @@ for attempt in {1..60}; do
     if docker exec "$id" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
     sleep 1
 done
-for file in migrations/0001_realms.sql migrations/0002_identities.sql migrations/0003_sessions.sql examples/privacy/retention.sql; do
+for file in migrations/*.sql examples/privacy/retention.sql; do
     docker exec -i "$id" psql -X -q -U postgres -d authika -v ON_ERROR_STOP=1 < "$file"
 done
 port=$(docker port "$id" 5432/tcp | sed 's/.*://')

@@ -28,8 +28,9 @@ Capture the image digest, commit and complete run output. Require both outcomes.
    Rerun realm constraint checks and compare both databases again.
 
 Elapsed seconds cover the successful retry and verification only. The drill
-uses two databases in one cluster. Production recovery objectives, encryption,
-point-in-time recovery and regional failover need separate evidence.
+uses two databases in one cluster. Separate [backup drills](../backup.md) cover
+encryption and point-in-time recovery with synthetic rows. Production recovery
+objectives and regional failover still need evidence.
 
 ## Credential storage review (#10, #77)
 
