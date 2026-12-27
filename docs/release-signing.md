@@ -18,6 +18,25 @@ Test valid signature, modified artifact, wrong identity, missing attestation and
 
 Human approval required for signing identity, permissions, tool versions, publication and incident procedure. No production release until all roadmap security gates pass.
 
+## Draft release workflow (#64)
+
+[The workflow](../.github/workflows/release.yml) prepares an unsigned draft. It
+cannot publish. A maintainer must review and publish the draft by hand.
+
+1. Protect the `release` environment with required reviewers. The workflow
+   stops if none are configured.
+2. Start the reproducibility workflow by hand on main and note its run ID.
+3. Start the release workflow on main with the workspace version and that ID.
+4. The first job requires the newest run of every main workflow at this commit
+   to have passed. It then collects both architectures, checks commit, checksums,
+   binary type, inventory, lockfile and licenses, and builds one bundle.
+5. After approval, the second job verifies the bundle again and creates a draft
+   prerelease. It refuses a version that already has a tag or release.
+
+Run `python3 -B tests/bundle.py` for missing, failed, stale and foreign runs,
+altered or swapped binaries, partial evidence and a changed bundle. The workflow
+itself has not run yet, because GitHub starts it only from main.
+
 ## Offline detached signature exercise (#53)
 
 The local check requires Bash and OpenSSL 3. Its trust root is a separately

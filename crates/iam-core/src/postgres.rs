@@ -9,6 +9,7 @@ pub mod grants;
 pub mod migration;
 pub mod organizations;
 pub mod pool;
+pub mod privacy;
 pub mod sessions;
 pub mod users;
 use crate::organization::RealmUser;

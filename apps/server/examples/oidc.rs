@@ -462,9 +462,18 @@ fn access(r: &Realm, h: HeaderMap, logout: bool) -> Result<String, StatusCode> {
 async fn userinfo(
     State(r): State<Tenant>,
     h: HeaderMap,
-) -> Result<Json<HashMap<&'static str, String>>, StatusCode> {
-    let subject = access(&r, h, false)?;
+) -> Result<Json<HashMap<&'static str, String>>, Challenge> {
+    let subject = access(&r, h, false).map_err(Challenge)?;
     Ok(Json(HashMap::from([("sub", subject)])))
+}
+
+// RFC 6750 section 3 requires a challenge. Never say why a token failed.
+#[derive(Debug)]
+struct Challenge(StatusCode);
+impl IntoResponse for Challenge {
+    fn into_response(self) -> Response {
+        (self.0, [("www-authenticate", "Bearer")]).into_response()
+    }
 }
 
 #[derive(Deserialize)]
@@ -558,7 +567,7 @@ fn routes(realm: Tenant) -> Router {
         .route("/token", post(services::exchange))
         .route("/revoke", post(services::revocation))
         .route("/introspect", post(services::inspect))
-        .route("/userinfo", get(userinfo))
+        .route("/userinfo", get(userinfo).post(userinfo))
         .route("/logout", post(logout))
         .route_layer(axum::middleware::from_fn_with_state(
             realm.clone(),

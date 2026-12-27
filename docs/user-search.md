@@ -36,11 +36,11 @@ disabled realms return false. A nil ID or database failure returns an error.
 After commit, new directory and registration checks exclude the user. Other
 realms can reuse the same user ID without sharing state.
 
-Deletion is deferred. `deletion_block` is a read-only assessment. Active users
+`deletion_block` is a read-only assessment. Active users
 require disablement. Disabled users stay on retention hold, preserving their
 login reservation and ID. Missing or inaccessible accounts yield no assessment.
-No outcome permits erasure. There is no queue, purge job or approved retention
-period. Database privileges must also restrict direct deletes before deployment.
+No outcome permits erasure. Deletion runs only through the separate, synthetic
+[retention path](privacy.md). No retention period is approved. Database privileges must also restrict direct deletes before deployment.
 
 The repository cannot revoke existing tokens or sessions. The synthetic OIDC
 exercise uses separate in-memory state. Before exposing this operation,

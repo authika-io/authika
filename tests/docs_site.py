@@ -79,6 +79,15 @@ class Documentation(unittest.TestCase):
             site.build(self.output, "dev")
         self.assertEqual(home.read_bytes(), original)
 
+    def test_version_list(self):
+        for version in ("dev", "v1.9.0", "v1.10.0"):
+            site.build(self.output, version)
+        index = Links(self.output / "index.html")
+        self.assertEqual(index.links, ["v1.10.0/style.css", "v1.10.0/index.html",
+                                       "v1.9.0/index.html", "dev/index.html"])
+        for link in index.links:
+            self.assertTrue((self.output / link).is_file())
+
     def test_missing_and_redirected_inputs(self):
         source = self.root / "README.md"
         with patch.object(site, "ROOT", self.root):

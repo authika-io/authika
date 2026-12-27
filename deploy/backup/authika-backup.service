@@ -1,0 +1,21 @@
+# Example unit. Adjust paths and create the authika-backup account first.
+[Unit]
+Description=Encrypted Authika database backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=authika-backup
+# PGHOST, PGDATABASE, PGUSER, PGSSLMODE=verify-full, PGSSLROOTCERT and PGPASSFILE
+EnvironmentFile=/etc/authika/backup.env
+ExecStart=/usr/bin/bash /opt/authika/tools/backup.sh create /var/lib/authika-backup /etc/authika/recipient.crt /etc/authika/backup-signing.key
+UMask=0077
+StateDirectory=authika-backup
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+TimeoutStartSec=2h

@@ -62,7 +62,7 @@ The repository updates the user and permanently revokes every unrevoked
 session for that realm and user in one transaction. Failure of either write
 rolls back both. The client cannot choose which sessions survive. Repeated
 disablement does not increment versions again. Reactivation requires fresh
-authentication. The retention hold still prevents physical deletion.
+authentication. Disablement never deletes the account. See [erasure](privacy.md).
 
 Writers must lock the user and recheck active status during issuance. A
 concurrent refresh can contend for the same locks. Treat deadlock or an
