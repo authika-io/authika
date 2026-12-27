@@ -55,7 +55,10 @@ docker compose down
 The check requires the exact health response, a ready Mailpit HTTP endpoint,
 a successful SMTP NOOP and a PostgreSQL query inside the database container.
 It sends no mail. Open Mailpit at http://127.0.0.1:8025. The database
-volume survives shutdown. Keep fixture credentials local. If you ran
+volume survives shutdown. Compose runs PostgreSQL 19 in a new volume and leaves
+an older `postgres-data` volume untouched, so export any local data you need
+from it. Database tests and deployments still use PostgreSQL 17. Keep fixture
+credentials local. If you ran
 `just stack-smoke`, stop the stack with `just down`. For the native
 server path, start only postgres and mailpit with Compose, run the server
 in a separate terminal and use the same Python check.
