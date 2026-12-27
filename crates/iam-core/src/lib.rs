@@ -8,6 +8,7 @@ pub const PRODUCT_NAME: &str = "Authika";
 
 pub mod accounts;
 pub mod activation;
+pub mod agents;
 pub mod analytics;
 pub mod approvals;
 pub mod attributes;
@@ -25,6 +26,7 @@ pub mod federation;
 pub mod flow;
 pub mod grants;
 pub mod impersonation;
+pub mod legacy_password;
 pub mod localization;
 pub mod mfa_recovery;
 pub mod notifications;

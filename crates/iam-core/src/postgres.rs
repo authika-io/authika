@@ -6,8 +6,12 @@ pub mod confidential;
 #[cfg(test)]
 mod consistency;
 pub mod grants;
+pub mod migration;
 pub mod organizations;
+pub mod policies;
 pub mod pool;
+pub mod privacy;
+pub mod session_gate;
 pub mod sessions;
 pub mod users;
 use crate::organization::RealmUser;

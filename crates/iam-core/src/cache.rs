@@ -1,6 +1,7 @@
 //! Configuration snapshots only. Never cache authentication or authorization outcomes.
 pub mod invalidation;
 pub mod memory;
+pub mod shared;
 use crate::password_policy::{ClientConstraint, PasswordPolicy};
 use std::time::{Duration, Instant};
 use uuid::Uuid;

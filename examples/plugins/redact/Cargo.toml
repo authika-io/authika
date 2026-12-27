@@ -1,0 +1,21 @@
+# A standalone synthetic guest. It is outside the workspace because it
+# targets wasm32-unknown-unknown.
+[package]
+name = "redact"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+plugin-contract = { path = "../../../crates/plugin-contract" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[workspace]

@@ -57,12 +57,12 @@ subject to human security review.
 
 ## Revoking sessions on account disablement (#76)
 
-Install through migration 0003 before running the account lifecycle tests.
+Install through migration 0004 before running the account lifecycle tests.
 The repository updates the user and permanently revokes every unrevoked
 session for that realm and user in one transaction. Failure of either write
 rolls back both. The client cannot choose which sessions survive. Repeated
 disablement does not increment versions again. Reactivation requires fresh
-authentication. The retention hold still prevents physical deletion.
+authentication. Disablement never deletes the account. See [erasure](privacy.md).
 
 Writers must lock the user and recheck active status during issuance. A
 concurrent refresh can contend for the same locks. Treat deadlock or an

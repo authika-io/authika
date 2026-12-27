@@ -1,0 +1,7 @@
+Authika is pre-alpha. This release serves health endpoints only.
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "authika.name" . }}
+{{- if not .Values.database.existingSecret }}
+
+No database is configured, so readiness does not check PostgreSQL.
+{{- end }}

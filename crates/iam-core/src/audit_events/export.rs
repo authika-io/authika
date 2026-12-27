@@ -33,6 +33,22 @@ pub(super) fn resource(value: Resource) -> &'static str {
     }
 }
 
+pub(super) fn agent_action(value: authorization::Action) -> &'static str {
+    match value {
+        authorization::Action::Read => "read",
+        authorization::Action::Write => "write",
+        authorization::Action::Delete => "delete",
+        authorization::Action::Invoke => "invoke",
+    }
+}
+
+pub(super) fn phase(value: Phase) -> &'static str {
+    match value {
+        Phase::Decided => "decided",
+        Phase::Executed => "executed",
+    }
+}
+
 /// Every value is a UUID, integer or fixed word, so nothing needs JSON escaping.
 fn line(body: &mut String, sequence: u64, event: &EventV1) {
     let quoted = |value: Option<String>| value.map_or("null".into(), |v| format!("\"{v}\""));
@@ -49,12 +65,29 @@ fn line(body: &mut String, sequence: u64, event: &EventV1) {
             Some(resource(target.kind).to_owned()),
             Some(target.id.to_string()),
         ),
+        // The actor is the accountable person. The agent is named separately.
+        Details::Agent(activity) => (
+            "agent",
+            Some(activity.delegator.user),
+            Some(agent_action(activity.permission.action).to_owned()),
+            Some("resource".to_owned()),
+            Some(activity.permission.resource.to_string()),
+        ),
+    };
+    let agent = match event.details {
+        Details::Agent(activity) => format!(
+            ",\"agent\":\"{}\",\"audience\":\"{}\",\"phase\":\"{}\"",
+            activity.agent.id,
+            activity.permission.audience,
+            phase(activity.phase)
+        ),
+        _ => String::new(),
     };
     let _ = writeln!(
         body,
         "{{\"schema\":\"{SCHEMA}\",\"sequence\":{sequence},\"realm\":\"{}\",\"id\":\"{}\",\
          \"at\":{},\"class\":\"{class}\",\"outcome\":\"{}\",\"actor\":{},\"action\":{},\
-         \"target_kind\":{},\"target\":{}}}",
+         \"target_kind\":{},\"target\":{}{agent}}}",
         event.realm,
         event.id,
         event.at,
@@ -242,6 +275,27 @@ mod tests {
             .export(Some(EXPORTER), 3 * DAY, DAY + 1..2 * DAY, allow)
             .unwrap();
         assert_eq!((empty.manifest.records, empty.verify()), (0, Ok(())));
+    }
+
+    #[test]
+    fn agent_activity_names_the_agent_and_the_accountable_person() {
+        let mut j = journal(5);
+        fill(&mut j, DAY, &[agent(1, DAY)]);
+        let export = j.export(Some(EXPORTER), DAY, DAY..DAY + 1, allow).unwrap();
+        assert_eq!(export.verify(), Ok(()));
+        assert_eq!(
+            std::str::from_utf8(&export.body).unwrap(),
+            "{\"schema\":\"authika.audit.export/1\",\"sequence\":1,\
+             \"realm\":\"00000000-0000-0000-0000-000000000001\",\
+             \"id\":\"00000000-0000-0000-0000-0000000003e9\",\"at\":86400,\
+             \"class\":\"agent\",\"outcome\":\"success\",\
+             \"actor\":\"00000000-0000-0000-0000-000000000004\",\
+             \"action\":\"write\",\"target_kind\":\"resource\",\
+             \"target\":\"00000000-0000-0000-0000-000000000006\",\
+             \"agent\":\"00000000-0000-0000-0000-00000000000a\",\
+             \"audience\":\"00000000-0000-0000-0000-00000000000b\",\
+             \"phase\":\"executed\"}\n"
+        );
     }
 
     #[test]

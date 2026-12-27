@@ -4,6 +4,9 @@ Run `python3 tools/docs_site.py` from the repository root with Python 3.11 or
 later. Open `target/site/dev/index.html` in a browser. Use a fresh output
 directory for each rebuild. Existing versions are never overwritten.
 
+Each build refreshes `target/site/index.html`, which lists all built versions.
+Keep the earlier version directories in the output to publish them together.
+
 Build a tagged version from its matching checkout with
 `python3 tools/docs_site.py --version v0.1.0 --output target/site`.
 The tag is illustrative. Verify the source tag before publication.
@@ -18,7 +21,8 @@ files open the GitHub source for the selected tag or main for dev.
 External destinations require HTTPS. Check external availability separately.
 
 Run `python3 tests/docs_site.py` before proposing a change. Publication
-requires maintainer review of the generated directory and hosting destination.
+requires maintainer review of the generated directory and hosting destination. CI keeps the built site as a
+`documentation` artifact for seven days. No public site exists yet.
 
 ## Build checks
 

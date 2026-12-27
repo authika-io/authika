@@ -1,0 +1,108 @@
+{{- include "authika.validate" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "authika.name" . }}
+  labels: {{- include "authika.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "authika.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "authika.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "authika.name" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Drain delay, ten seconds to finish requests and a margin.
+      terminationGracePeriodSeconds: {{ add .Values.server.drainSeconds 15 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "authika.selector" . | nindent 14 }}
+      containers:
+        - name: server
+          image: {{ include "authika.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: AUTHIKA_BIND, value: "0.0.0.0:8080"}
+            - {name: AUTHIKA_MAX_IN_FLIGHT, value: {{ .Values.server.maxInFlight | quote }}}
+            - {name: AUTHIKA_DRAIN_SECONDS, value: {{ .Values.server.drainSeconds | quote }}}
+            {{- with .Values.database }}
+            {{- if .existingSecret }}
+            - name: AUTHIKA_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ .existingSecret }}, key: {{ .secretKey }}}
+            {{- end }}
+            {{- if .caConfigMap }}
+            - {name: SSL_CERT_FILE, value: "/etc/authika/ca/{{ .caKey }}"}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.telemetry }}
+            {{- if .metricsPort }}
+            - {name: AUTHIKA_METRICS_BIND, value: "127.0.0.1:{{ .metricsPort }}"}
+            {{- end }}
+            {{- if .otlpPort }}
+            - {name: AUTHIKA_OTLP_ENDPOINT, value: "127.0.0.1:{{ .otlpPort }}"}
+            - {name: AUTHIKA_TRACE_RATIO, value: {{ .traceRatio | quote }}}
+            {{- end }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /health/startup, port: http}
+            periodSeconds: 1
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 2
+            # Above the server's own two second database deadline.
+            timeoutSeconds: 3
+            failureThreshold: 1
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.database.caConfigMap }}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/authika/ca, readOnly: true}
+          {{- end }}
+        {{- with .Values.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.database.caConfigMap }}
+      volumes:
+        - name: ca
+          configMap: {name: {{ . }}}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}

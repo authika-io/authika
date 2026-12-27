@@ -58,3 +58,15 @@ samples or failed requests cannot pass. These initial thresholds need
 calibration against runner history. Review raw samples before changing them.
 The check measures health handler throughput only. Run
 `python3 -B tests/regression.py` for controlled failures and outliers.
+
+## Authentication workload
+
+Add `--workload authentication` with two builds of the `oidc` example to
+compare whole sign-in sessions the same way. Every report also contains a
+control that compares the baseline with itself. A control outside the
+threshold means the machine is too noisy, so the result is inconclusive
+rather than a regression. CI keeps the JSON reports as artifacts.
+
+Against the main branch on 2026-12-27 the liveness ratios in three runs were
+1.001, 1.021 and 1.043, and the authentication ratios in two runs were 1.003
+and 1.013. The controls stayed between 0.987 and 1.010.

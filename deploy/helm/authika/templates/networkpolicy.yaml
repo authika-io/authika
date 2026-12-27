@@ -1,0 +1,22 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "authika.name" . }}
+  labels: {{- include "authika.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "authika.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{protocol: TCP, port: http}]
+      {{- with .Values.networkPolicy.ingressFrom }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # Name resolution and the database only.
+  egress:
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- if .Values.database.existingSecret }}
+    - ports: [{protocol: TCP, port: {{ .Values.database.port }}}]
+    {{- end }}
+{{- end }}

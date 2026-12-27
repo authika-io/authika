@@ -1,5 +1,6 @@
 //! Synthetic principals and events shared by the audit tests.
 use super::*;
+use crate::agents::{authorization::Permission, machine::Machine};
 
 pub const REALM: Uuid = Uuid::from_u128(1);
 pub const WEST: Uuid = Uuid::from_u128(99);
@@ -20,6 +21,8 @@ pub const READER: RealmUser = person(3);
 pub const ACTOR: RealmUser = person(4);
 pub const CUSTODIAN: RealmUser = person(5);
 pub const TARGET: Uuid = Uuid::from_u128(6);
+pub const AGENT: Uuid = Uuid::from_u128(10);
+pub const AUDIENCE: Uuid = Uuid::from_u128(11);
 
 pub fn login(id: u128, at: u64) -> EventV1 {
     EventV1 {
@@ -44,6 +47,25 @@ pub fn admin(id: u128, at: u64) -> EventV1 {
             },
             action: Action::Disable,
         },
+        ..login(id, at)
+    }
+}
+
+pub fn agent(id: u128, at: u64) -> EventV1 {
+    EventV1 {
+        details: Details::Agent(Activity {
+            agent: Machine {
+                realm: REALM,
+                id: AGENT,
+            },
+            delegator: ACTOR,
+            permission: Permission {
+                audience: AUDIENCE,
+                action: authorization::Action::Write,
+                resource: TARGET,
+            },
+            phase: Phase::Executed,
+        }),
         ..login(id, at)
     }
 }

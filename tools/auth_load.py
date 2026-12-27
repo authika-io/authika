@@ -6,14 +6,17 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
+from pathlib import Path
 import re
 import resource
 import secrets
+import subprocess
 import sys
 import time
 from urllib.parse import parse_qs, urlencode
 
 from .benchmark import quantiles
+from .resources import cpu_ms, owns_listener, peak_rss
 
 
 CALLBACK = "http://127.0.0.1:9000/callback"
@@ -104,6 +107,66 @@ def _session(index):
     return None, time.perf_counter_ns() - start
 
 
+def _refusal(index):
+    """An invalid exchange, a spent code and an unknown bearer must all fail."""
+    start = time.perf_counter_ns()
+    realm = ("east", "west")[index % 2]
+    stage = "authorize"
+    try:
+        form = _authorize(realm)
+        stage = "verifier"
+        _request(f"/{realm}/token", 400, {**form, "code_verifier": secrets.token_urlsafe(32)})
+        stage = "spent_code"
+        _request(f"/{realm}/token", 400, form)
+        stage = "bearer"
+        _request(f"/{realm}/userinfo", 401, bearer=secrets.token_urlsafe(32))
+    except TimeoutError:
+        return "timeout", None
+    except (OSError, HTTPException):
+        return "transport", None
+    except (Refused, ValueError, RecursionError):
+        return stage, None
+    return None, time.perf_counter_ns() - start
+
+
+def refusals(samples, workers):
+    # Two spent attempts each, inside the demo's failure budget of 96 per realm.
+    if type(samples) is not int or not 2 <= samples <= 40:
+        raise ValueError("invalid workload")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_refusal, range(samples)))
+    return {"samples": samples, "failures": Counter(error for error, _ in results if error),
+            "latency_us": quantiles([duration for error, duration in results if error is None])}
+
+
+def owned(binary, samples, workers, denied):
+    """Start the demo, measure it as well as the client, then rehearse its loss."""
+    cpu = cpu_ms()
+    with subprocess.Popen([binary], env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+        try:
+            until = time.monotonic() + 10
+            while not owns_listener(child.pid, 8081):
+                if child.poll() is not None or time.monotonic() > until:
+                    raise OSError("demo did not start")
+                time.sleep(0.02)
+            # The demo creates its signing keys after it starts to listen.
+            if any(error for error, _ in map(_session, range(2))):
+                raise OSError("demo is not serving")
+            report = measure(samples, workers)
+            if denied:
+                report["refusals"] = refusals(denied, workers)
+            rss = peak_rss(child.pid)
+        finally:
+            child.kill()
+            child.wait()
+    lost = [error for error, _ in map(_session, range(2))]
+    if lost != ["transport"] * 2:
+        raise OSError("another listener answered")
+    report["server"] = {"cpu_ms": round(cpu_ms() - cpu, 3), "peak_rss_kib": rss}
+    return report
+
+
 def measure(samples, workers):
     if (type(samples) is not int or type(workers) is not int
             or not 2 <= samples <= 100 or not 1 <= workers <= min(8, samples)):
@@ -137,13 +200,23 @@ def main(argv):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--refusals", type=int, default=0)
+    parser.add_argument("--start", choices=("debug", "release"))
     args = parser.parse_args(argv)
     try:
-        report = measure(args.samples, args.workers)
+        if args.start:
+            binary = Path(__file__).resolve().parents[1] / "target" / args.start / "examples/oidc"
+            report = owned(binary, args.samples, args.workers, args.refusals)
+        else:
+            report = measure(args.samples, args.workers)
+            if args.refusals:
+                report["refusals"] = refusals(args.refusals, args.workers)
     except ValueError:
         parser.error("invalid workload")
+    except OSError:
+        parser.exit(1, "The demo could not be measured. Check the build and port 8081.\n")
     print(json.dumps(report, sort_keys=True))
-    return int(bool(report["failures"]))
+    return int(bool(report["failures"] or report.get("refusals", {}).get("failures")))
 
 
 if __name__ == "__main__":

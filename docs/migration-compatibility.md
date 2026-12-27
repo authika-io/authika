@@ -4,8 +4,10 @@
 
 **No upstream Keycloak release is certified for import.** Only the synthetic
 single-realm JSON subset below and Authika target schema version 1 are tested.
-The snapshot number is a target revision, never a Keycloak version. There is
-no live connector, apply command or production rollback. Use generated data
+The snapshot number is a target revision, never a Keycloak version. The
+commands on this page never write identities. Separate synthetic exercises cover
+[HTTP reads](migration-connector.md), [reviewed apply and rollback](migration-apply.md)
+and [first login](migration-first-login.md). Use generated data
 only. A real export can contain credentials even when users are disabled.
 
 From the repository root with Python 3.11 or later, run the following as an
@@ -90,7 +92,9 @@ and retain the checkpoint ledger for review. Keep source accounts intact.
 For JIT, redirect to an allowlisted legacy issuer via code and S256. Bind state,
 nonce, tenant and client to a short-lived single-use transaction. Verify signature,
 issuer, audience, freshness and required assurance before atomically claiming
-the mapped subject. Never link by email or accept a forwarded password. Reject
+the mapped subject. Never link by email or accept a forwarded password. The
+maintainer chose one exception, the [password check](migration-first-login.md)
+against a pinned legacy service. It still needs security review. Reject
 conflicts, disabled accounts, stale mappings and weaker MFA. Require fresh
 enrollment before disabling the legacy link. Rollback restores routing only
 after confirming the source still enforces equivalent assurance.

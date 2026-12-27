@@ -1,6 +1,6 @@
 # HTTP health dashboard (#254)
 
-The version 1 dashboard uses Grafana's classic JSON schema 39 and the built-in
+The version 2 dashboard uses Grafana's classic JSON schema 39 and the built-in
 Prometheus data source. It covers one isolated Authika environment per data
 source. No endpoint, credential, service deployment or access grant is included.
 
@@ -18,7 +18,7 @@ source. No endpoint, credential, service deployment or access grant is included.
    writable. The provider file is JSON-compatible YAML.
 3. On startup, check provisioning logs for errors and open **Authika
    operations → Authika HTTP health**. Expect dashboard UID `authika-http`
-   and six time-series panels. Restrict folder view access to operators
+   and eight time-series panels. Restrict folder view access to operators
    and disable anonymous access. Verify an unauthorized account cannot
    open the dashboard or query the data source. Folder permissions alone
    cannot isolate Prometheus data.
@@ -40,7 +40,9 @@ Latency uses p50, p95 and p99 from aggregate histogram bucket rates.
 Throughput shows total and failed requests per second. Compare current
 fleet concurrency to the largest single-process peak since startup. A
 restart resets that process's peak. A peak is neither a configured limit
-nor a measure of spare capacity. Only aggregate values appear in legends.
+nor a measure of spare capacity. The capacity panel divides current requests
+by the configured limit of each process and shows the busiest one. The shed
+panel shows requests refused at that limit. Only aggregate values appear in legends.
 Keep credentials, realm identifiers and user data out of labels.
 
 ## Verification
@@ -57,3 +59,10 @@ about 90% HTTP availability over a full window. Stop one target while it
 remains configured and verify 50% scrape health. Restore it and verify
 recovery. Remove all samples to check for gaps, then restore them. Require
 operator review of permissions, metrics exposure and resource costs.
+
+## Live check
+
+`python3 -B tests/grafana_live.py` needs Docker. It provisions these files into
+real Grafana and Prometheus containers, feeds synthetic targets and executes
+every panel query through Grafana. It checks an outage, recovery and the
+refusal of anonymous access. It does not cover your own folder permissions.

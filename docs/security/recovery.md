@@ -36,6 +36,13 @@ schema versions. Correct the cause and repeat in a fresh container. Confirm
 cleanup if the shell was interrupted. The timer covers the successful retry
 and checks only. A passing view test does not demonstrate login enforcement.
 
+## Exercise point-in-time recovery and failback
+
+Run `bash tests/postgres/pitr.sh`. It covers log replay to a recorded timestamp,
+refusal of a missing log segment, fencing of the damaged writer and failback to
+a rebuilt site. Two sites must never accept writes at once. Use the
+[backup guide](../backup.md) for encrypted exports, settings and measured times.
+
 ## Assign responsibility and define success
 
 | Role | Authority and evidence |
@@ -114,8 +121,8 @@ outcomes, failback decision and reviewer in the restricted incident record.
 Keep keys, tokens and personal data out of logs. Revoke temporary access,
 remove disposable copies under retention policy and preserve required evidence.
 
-**Remaining release blockers** include approved objectives, independent restore
-of encrypted backups with log replay, regional isolation, key recovery,
+**Remaining release blockers** include approved objectives, an independent restore
+at production size with encrypted logs, regional isolation, key recovery,
 application-level authorization tests and a witnessed failback. Assign owners
 and retest failures. Link restricted evidence in the
 [release review record](release-review.md) before requesting independent review.

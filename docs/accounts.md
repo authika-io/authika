@@ -35,7 +35,7 @@ The separate [disposable schema](../examples/authentication/accounts.sql)
 and `postgres::accounts::Accounts` adapter exercise the same policy with
 two connections. Run `postgres::accounts::tests::durable_account_lifecycle`
 in the realm persistence workflow. The test installs optional tables in a
-fresh database after migrations 0001–0003. Never run this against a shared
+fresh database after migrations 0001–0004. Never run this against a shared
 identity database.
 
 * Supply a verified realm scope, one shared admission limiter, a trusted
