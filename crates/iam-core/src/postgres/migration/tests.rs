@@ -682,6 +682,23 @@ async fn first_login_races() {
     );
     assert_eq!(t.counts(&a).await, (0, 0, 0, 0));
 
+    // Hold the unique login while the evidence expires. Once the conflicting
+    // insert rolls back, first_login must roll back its own account and link.
+    let mut blocker = b.pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO users(realm_id,id,login) VALUES ($1,$2,'aster')")
+        .bind(t.scope.0)
+        .bind(Uuid::new_v4())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let expiring = Evidence::fixture(&here, "s1", "aster", FRESHNESS - Duration::from_secs(1));
+    let (result, ()) = tokio::join!(x.first_login(expiring), async {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        blocker.rollback().await.unwrap();
+    });
+    assert_eq!(result, Err(Error::Denied));
+    assert_eq!(t.counts(&a).await, (0, 0, 0, 0));
+
     // One subject arriving twice gets one account.
     let results = tokio::join!(
         x.first_login(proof("s1", "aster")),

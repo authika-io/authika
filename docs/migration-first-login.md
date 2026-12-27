@@ -18,7 +18,9 @@ and nothing in the server or the hosted login exercise calls it.
   checks can run at once. Add a [per-source failure budget](authentication-rate-limits.md)
   before exposing any login form.
 - One deadline of at most 10 seconds covers the check. There is no retry,
-  because repeated checks can lock the source account.
+  because repeated checks can lock the source account. Even if a slow
+  transport prevents the async timer from running, a late answer is refused.
+  The transport must yield promptly for cancellation to work.
 - The reply must repeat the attempt ID, issuer and login. Disabled accounts and
   accounts with a second factor are refused, so a password never replaces MFA.
 - The password type cannot be printed or copied and is overwritten on drop
@@ -41,7 +43,9 @@ only within 30 seconds of the password check.
   links to an existing account and is refused.
 - Parallel first logins of one subject create one account. Two subjects with
   the same login cannot both succeed.
-- The account, its source link and an audit event commit together.
+- The account, its source link and an audit event commit together. Freshness
+  is checked after the subject lock and again just before commit. Expiry
+  while waiting for a user row or audit insert rolls back the transaction.
 - Locally disabled accounts are refused even if the source accepts the
   password. This includes [bulk imports](migration-apply.md) awaiting activation.
 - The result names an account. It does not create a session.

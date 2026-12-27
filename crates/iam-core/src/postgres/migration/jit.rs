@@ -155,6 +155,11 @@ impl Migrations<'_> {
             (created, 0),
         )
         .await?;
+        // The user lock, unique login check and audit insert can also wait.
+        // Roll back the entire transaction if that consumed the remaining time.
+        if !evidence.fresh() {
+            return Err(Error::Denied);
+        }
         tx.commit().await.map_err(database)?;
         Ok(login)
     }

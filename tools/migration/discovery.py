@@ -8,6 +8,7 @@ from .preview import IDENTIFIER, REALM, load, require
 
 PERMISSION = {"keycloak": "view-users", "legacy": "users:read"}
 PAGE_SIZE = 100
+MAX_ACCOUNTS = 10000
 
 
 @dataclass(frozen=True, repr=False)
@@ -86,7 +87,7 @@ def _read(scope, grant, get, clock):
         require(page["source"] == scope.source and page["issuer"] == scope.issuer
                 and page["realm"] == scope.realm)
         require(type(page["offset"]) is int and page["offset"] == offset)
-        require(type(page["total"]) is int and 1 <= page["total"] <= 10000)
+        require(type(page["total"]) is int and 1 <= page["total"] <= MAX_ACCOUNTS)
         require(total is None or page["total"] == total)
         total = page["total"]
         items = page["items"]
