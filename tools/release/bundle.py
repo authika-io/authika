@@ -14,7 +14,7 @@ MACHINES = {"amd64": 62, "arm64": 183}
 TARGETS = {"amd64": "x86_64-", "arm64": "aarch64-"}
 CANDIDATE = {"authika-server", "server.cdx.json", "image-id.txt", "source-commit.txt"}
 # Every workflow that guards main. A renamed or missing workflow blocks a release.
-REQUIRED = {"audit.yml", "ci.yml", "evidence.yml", "postgres.yml", "realm-persistence.yml",
+REQUIRED = {"audit.yml", "ci.yml", "email.yml", "evidence.yml", "postgres.yml", "realm-persistence.yml",
             "recovery.yml", "reproducibility.yml", "sdk.yml"}
 
 
