@@ -20,7 +20,7 @@ or documentation exists with a repeatable check. It never means approved. The
 
 | Issue | Built | Needed before closing |
 |---|---|---|
-| #283 OIDC conformance | [Pre-check](oidc-conformance.md) with 12 passes and 7 published gaps | An HTTPS issuer, closed gaps and a run of the official suite |
+| #283 OIDC conformance | [Pre-check](oidc-conformance.md) with 11 passes and 8 published gaps | An HTTPS issuer, closed gaps and a run of the official suite |
 | #284 OAuth review | Mapping to RFC 9700 with downgrade, replay and redirect tests | Decisions on two open controls and an independent review |
 | #285 Cryptography review | [Inventory and five findings](security/cryptography.md) | A qualified reviewer and a managed signer |
 | #286 Tenant isolation audit | Eight mapped boundaries with negative tests | Verification by someone independent |
