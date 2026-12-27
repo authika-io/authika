@@ -79,6 +79,8 @@ test "$(in_db restored -c "$rows")" = "$expected"
 reject 'restore target is not empty' "${restore[@]}" "$work/recipient.crt" "$work/recipient.key"
 
 # A failed dump or a missing key must not leave a usable or partial set behind.
+# Sets are named by the second. A fast run would otherwise hit the duplicate-name check first.
+while [[ $(date -u +%Y%m%dT%H%M%SZ) == "$(basename "$set")" ]]; do sleep 0.1; done
 export PGDATABASE=missing
 reject 'does not exist' backup create "$work/sets" "$work/recipient.crt" "$work/sign.key"
 export PGDATABASE=original
