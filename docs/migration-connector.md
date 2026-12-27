@@ -20,11 +20,15 @@ accounts = collect(scope, endpoint, Credential(grant, token))
 - Give the token read access to users only: `view-users` on the one Keycloak
   realm, or `users:read` on the legacy service. The connector never requests,
   refreshes, prints or stores a token.
-- Use the issuer's own HTTPS origin, or plain HTTP to a literal
+- Use the issuer's own HTTPS origin with the lowercase scheme `https://`, or plain HTTP to a literal
   `127.0.0.1` port. Certificates are verified. Proxy settings in the
   environment are ignored and redirects are refused.
-- Each request has one deadline of at most 30 seconds, measured in total, and
-  a 1 MiB response limit.
+- Each GET checks its grant before connecting and again before sending the
+  bearer credential. A grant that expires while reading the count cannot
+  authorize the first page. Counts outside 1–10,000 stop before the list GET.
+- Each request has a deadline of at most 30 seconds and a 1 MiB response
+  limit. A slow OS resolver can delay returning control to the caller.
+  A connection completed after the deadline never receives the credential.
 
 ## Consistency
 

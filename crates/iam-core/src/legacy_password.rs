@@ -226,7 +226,12 @@ impl<'a, T: Transport> Validator<'a, T> {
                 .await
                 .map_err(|_| Refused::Unavailable)?
                 .map_err(|_| Refused::Unavailable)?;
-        if answer.attempt != id || answer.issuer != self.endpoint.issuer {
+        // A transport can finish a long poll without yielding to Tokio's timer.
+        // Never issue evidence from a reply that missed the deadline.
+        if started.elapsed() >= self.timeout
+            || answer.attempt != id
+            || answer.issuer != self.endpoint.issuer
+        {
             return Err(Refused::Unavailable);
         }
         match answer.decision {
@@ -441,7 +446,15 @@ mod tests {
             check(&v, "alice", PASSWORD).await,
             Some(Refused::Unavailable)
         );
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 2);
+        // Simulate synchronous processing that outlasts the timeout in one poll.
+        *fake.mode.lock().unwrap() = Mode::Edit(|_| {
+            std::thread::sleep(Duration::from_millis(60));
+        });
+        assert_eq!(
+            check(&v, "alice", PASSWORD).await,
+            Some(Refused::Unavailable)
+        );
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 3);
         *fake.mode.lock().unwrap() = Mode::Normal;
         assert_eq!(check(&v, "alice", PASSWORD).await, None);
     }

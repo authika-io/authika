@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
@@ -147,6 +148,35 @@ class Connector(unittest.TestCase):
             self.refuse("denied", scope, endpoint, Credential(bad, TOKEN))
         self.assertEqual(source.requests, [])
 
+    def test_keycloak_count_is_a_separate_authorized_request(self):
+        source, scope, endpoint, credential = self.open("keycloak")
+        expires = credential.grant.expires_at
+        self.refuse("denied", scope, endpoint, credential,
+                    clock=lambda: expires if source.requests else expires - 1)
+        self.assertEqual(len(source.requests), 1)
+        self.assertTrue(source.requests[0][0].endswith("/count"))
+        # Starting over with a valid grant must produce both complete passes.
+        self.assertEqual(len(collect(scope, endpoint, credential)), TOTAL)
+
+    def test_grant_expiring_while_connecting_sends_no_token(self):
+        _, scope, endpoint, credential = self.open("keycloak")
+        with patch("http.client.HTTPConnection", autospec=True) as connection:
+            client = connection.return_value
+            expires = credential.grant.expires_at
+            self.refuse("denied", scope, endpoint, credential,
+                        clock=lambda: expires if client.connect.called else expires - 1)
+            client.connect.assert_called_once()
+            client.request.assert_not_called()
+            client.close.assert_called_once()
+
+    def test_invalid_keycloak_count_never_reads_profiles(self):
+        source, *args = self.open("keycloak")
+        for count in (True, 0, -1, 10001, 1.0, "1"):
+            source.requests.clear()
+            source.fault = lambda *_: (200, {}, json.dumps(count).encode())
+            self.refuse("malformed", *args)
+            self.assertEqual(len(source.requests), 1)
+
     def test_grant_expiring_between_pages_stops(self):
         source, scope, endpoint, credential = self.open("keycloak")
         now = [credential.grant.expires_at - 1]
@@ -211,7 +241,10 @@ class Connector(unittest.TestCase):
 
     def test_legacy_contract_version_is_pinned(self):
         source, scope, endpoint, credential = self.open("legacy")
-        self.refuse("malformed", scope, endpoint, credential, version=2)
+        for version in (2, True, 1.0, []):
+            self.refuse("malformed", scope, endpoint, credential, version=version)
+        self.refuse("denied", scope, endpoint, None)
+        self.refuse("denied", scope, replace(endpoint, issuer="https://other.example.test"), credential)
         self.assertEqual(source.requests, [])
         for change in (dict(version=2), dict(version=True), dict(realm="west"),
                        dict(issuer="https://other.example.test"), dict(snapshot=8), dict(extra=1)):
@@ -249,7 +282,7 @@ class Connector(unittest.TestCase):
 
     def test_endpoint_and_credential_validation(self):
         issuer = "https://keycloak.example.test"
-        for base in ("http://keycloak.example.test", "https://other.example.test",
+        for base in ("HTTPS://keycloak.example.test", "http://keycloak.example.test", "https://other.example.test",
                      "http://127.0.0.1.example.test:80", "http://user@127.0.0.1:80",
                      "http://127.0.0.1:80/a?b", "http://127.0.0.1:80/a#b", "http://127.0.0.1:80/../a",
                      "http://127.0.0.1", "http://127.0.0.1:0", "ftp://127.0.0.1:80", "", None,

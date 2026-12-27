@@ -65,7 +65,9 @@ class Endpoint:
         else:
             require(url.scheme == "http" and re.fullmatch(r"127\.0\.0\.1:[1-9][0-9]{0,4}", url.netloc))
             host, port = "127.0.0.1", url.port
-        require(BASE_PATH.fullmatch(url.path) and self.base.endswith(url.netloc + url.path))
+        # Keep parsing and transport selection in agreement, including scheme case.
+        require(BASE_PATH.fullmatch(url.path)
+                and self.base == f"{url.scheme}://{url.netloc}{url.path}")
         for name, value in (("host", host), ("port", port), ("path", url.path)):
             object.__setattr__(self, name, value)
 
@@ -80,8 +82,9 @@ def _reject_constant(_):
     raise ValueError("invalid number")
 
 
-def _get(endpoint, credential, path, query, accept):
+def _get(endpoint, credential, path, query, accept, authorize):
     """One request under one wall-clock deadline. Redirects are ordinary refusals."""
+    authorize()
     if endpoint.base.startswith("https:"):
         connection = http.client.HTTPSConnection(endpoint.host, endpoint.port,
                                                  timeout=endpoint.deadline,
@@ -103,7 +106,10 @@ def _get(endpoint, credential, path, query, accept):
     try:
         connection.connect()
         # Socket timeouts restart on every byte, so a slow reply needs a total limit.
-        remaining = max(0, endpoint.deadline - (time.monotonic() - started))
+        authorize()
+        remaining = endpoint.deadline - (time.monotonic() - started)
+        if remaining <= 0:
+            raise Refused("unavailable")
         timer = threading.Timer(remaining, cancel, (connection.sock,))
         timer.daemon = True
         timer.start()
@@ -120,7 +126,8 @@ def _get(endpoint, credential, path, query, accept):
             raise Refused("malformed")
         body = response.read(BODY_LIMIT + 1)
         # A sized read can return early without raising when the peer disconnects.
-        if expired.is_set() or (len(body) <= BODY_LIMIT and response.length):
+        if (expired.is_set() or time.monotonic() - started >= endpoint.deadline
+                or (len(body) <= BODY_LIMIT and response.length)):
             raise Refused("unavailable")
     except (OSError, http.client.HTTPException):
         raise Refused("unavailable") from None
@@ -136,7 +143,7 @@ def _get(endpoint, credential, path, query, accept):
         raise Refused("malformed") from None
 
 
-def _keycloak(scope, endpoint, credential):
+def _keycloak(scope, fetch):
     """Wrap native arrays in the discovery envelope, using the count as the total."""
     users = f"/admin/realms/{scope.realm}/users"
     total = None
@@ -144,9 +151,9 @@ def _keycloak(scope, endpoint, credential):
     def get(_, path, query):
         nonlocal total
         if total is None:
-            total = _get(endpoint, credential, users + "/count", {}, "application/json")
-            require(type(total) is int)
-        rows = _get(endpoint, credential, path, query, "application/json")
+            total = fetch(users + "/count", {}, "application/json")
+            require(type(total) is int and 1 <= total <= discovery.MAX_ACCOUNTS)
+        rows = fetch(path, query, "application/json")
         require(type(rows) is list)
         items = []
         for row in rows:
@@ -159,10 +166,10 @@ def _keycloak(scope, endpoint, credential):
     return get
 
 
-def _legacy_v1(scope, endpoint, credential):
+def _legacy_v1(scope, fetch):
     """The source states its own version, issuer, realm and snapshot on every page."""
     def get(_, path, query):
-        page = _get(endpoint, credential, path, query, "application/json;version=1")
+        page = fetch(path, query, "application/json;version=1")
         require(type(page) is dict and set(page) == {
             "version", "issuer", "realm", "snapshot", "offset", "total", "items"})
         return page | {"source": scope.source, "status": 200}
@@ -175,7 +182,17 @@ CONTRACTS = {("keycloak", 1): _keycloak, ("legacy", 1): _legacy_v1}
 
 def _pass(contract, scope, endpoint, credential, clock):
     failure = None
-    transport = contract(scope, endpoint, credential)
+
+    def authorize():
+        try:
+            discovery._authorize(scope, credential.grant, clock)
+        except ValueError:
+            raise Refused("denied") from None
+
+    def fetch(path, query, accept):
+        return _get(endpoint, credential, path, query, accept, authorize)
+
+    transport = contract(scope, fetch)
 
     def get(*request):
         nonlocal failure
@@ -185,30 +202,26 @@ def _pass(contract, scope, endpoint, credential, clock):
             failure = error
             raise
 
-    try:
-        # Separate a refused grant from a malformed page before any request.
-        discovery._authorize(scope, credential.grant, clock)
-    except ValueError:
-        raise Refused("denied") from None
+    authorize()
     try:
         return discovery.read(scope, credential.grant, get, clock)
     except ValueError:
         pass
     if failure is not None:
         raise failure from None
-    try:
-        discovery._authorize(scope, credential.grant, clock)
-    except ValueError:
-        raise Refused("denied") from None
+    authorize()
     raise Refused("malformed")
 
 
 def collect(scope, endpoint, credential, *, version=1, clock=time.time):
     """Return accounts only when two complete passes agree. Restart from zero otherwise."""
+    if (type(scope) is not discovery.Scope or type(scope.source) is not str
+            or type(version) is not int or type(endpoint) is not Endpoint):
+        raise Refused("malformed")
     contract = CONTRACTS.get((scope.source, version))
     if contract is None:
         raise Refused("malformed")
-    if endpoint.issuer != scope.issuer:
+    if type(credential) is not Credential or endpoint.issuer != scope.issuer:
         raise Refused("denied")
     first = _pass(contract, scope, endpoint, credential, clock)
     # Offset pages are not a snapshot. A change that keeps the count is only visible
