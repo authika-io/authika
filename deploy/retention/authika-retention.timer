@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Authika retention every hour
+
+[Timer]
+OnCalendar=*-*-* *:17:00 UTC
+RandomizedDelaySec=5m
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

@@ -65,8 +65,11 @@ ID before serving traffic.
 ## Scheduled retention
 
 `authika-server retention` handles every assigned realm once and exits. Start it
-from an external timer, for example hourly. The listening server never deletes
-data and no manifest in this repository starts the command.
+from an external timer. The listening server never deletes data. Two timers are
+provided and both stay off until you enable them: the
+[Helm chart](kubernetes.md#scheduled-retention) and a
+[systemd timer](../deploy/retention/authika-retention.timer) for other hosts.
+Each runs hourly.
 
 1. A requests operator sets the policy with `set_retention` and names a machine
    identity with `assign_scheduler`. Nobody can assign themselves. Calling it
@@ -123,4 +126,4 @@ with both database roles.
 ## Remaining work
 
 Legal review, lawful basis and retention periods, human review of migration 0005,
-a timer and monitoring in the deployment manifests, an authorized endpoint, durable audit of privacy operations and client metadata remain open.
+alerts on failed and missing runs, an authorized endpoint, durable audit of privacy operations and client metadata remain open.

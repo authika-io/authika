@@ -14,6 +14,18 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end }}
 
+{{- define "authika.retentionSelector" -}}
+app.kubernetes.io/name: authika-retention
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "authika.retentionLabels" -}}
+{{ include "authika.retentionSelector" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+{{- end }}
+
 {{- define "authika.image" -}}
 {{- if .digest }}{{ .repository }}@{{ .digest }}
 {{- else }}{{ .repository }}:{{ required "Set image.tag or image.digest" .tag }}{{ end }}
@@ -25,9 +37,19 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if and $auto.enabled (gt (int64 $auto.minReplicas) (int64 $auto.maxReplicas)) }}
 {{- fail "autoscaling.minReplicas exceeds autoscaling.maxReplicas" }}
 {{- end }}
+{{- $retention := .Values.retention -}}
+{{- if $retention.enabled }}
+{{- if not $retention.existingSecret }}
+{{- fail "retention.existingSecret is required. Use the login from deploy/postgres/retention-role.sql" }}
+{{- end }}
+{{- if and (eq $retention.existingSecret .Values.database.existingSecret) (eq $retention.secretKey .Values.database.secretKey) }}
+{{- fail "retention needs its own database login, not the one of the server" }}
+{{- end }}
+{{- end }}
 {{- if .Values.database.existingSecret }}
 {{- $most := add 1 (ternary $auto.maxReplicas .Values.replicaCount $auto.enabled) }}
-{{- $needed := mul $most .Values.database.connectionsPerReplica }}
+{{- /* A retention run works through the realms on one connection. */ -}}
+{{- $needed := add (mul $most .Values.database.connectionsPerReplica) (ternary 1 0 $retention.enabled) }}
 {{- if gt $needed (int64 .Values.database.connectionBudget) }}
 {{- fail (printf "%d pods during a rollout can open %d database connections, above database.connectionBudget" $most $needed) }}
 {{- end }}

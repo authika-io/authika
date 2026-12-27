@@ -7,6 +7,7 @@ AUTHIKA_REQUIRE_NETWORK_POLICY=1 turns that skip into a failure.
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import unittest
@@ -99,6 +100,54 @@ class Render(unittest.TestCase):
                     "database.connectionBudget=54")
         self.refuse("connectionBudget", database, "replicaCount=5")
 
+    def test_retention_is_off_by_default(self):
+        self.assertNotIn("CronJob", self.objects("database.existingSecret=db"))
+
+    def test_retention_runs_apart_from_the_server(self):
+        values = ("database.existingSecret=db", "database.caConfigMap=ca",
+                  "retention.enabled=true", "retention.existingSecret=sweeper")
+        done = self.render(*values)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        parts = [p for p in done.stdout.split("\n---\n") if "name: authika-retention" in p]
+        self.assertEqual(len(parts), 2)
+        job, policy = sorted(parts, key=lambda p: "kind: NetworkPolicy" in p)
+        for text in ("kind: CronJob", 'schedule: "17 * * * *"', "timeZone: Etc/UTC",
+                     "concurrencyPolicy: Forbid", "backoffLimit: 0", "args: [retention]",
+                     "activeDeadlineSeconds: 1800", "restartPolicy: Never",
+                     "secretKeyRef: {name: sweeper, key: url}", "SSL_CERT_FILE",
+                     "runAsNonRoot: true", "readOnlyRootFilesystem: true", "drop: [ALL]",
+                     "allowPrivilegeEscalation: false", "type: RuntimeDefault",
+                     "automountServiceAccountToken: false", "limits:"):
+            self.assertIn(text, job)
+        # The Service, budget and policy of the server select this label.
+        self.assertNotIn("app.kubernetes.io/name: authika\n", job)
+        self.assertNotIn("name: db,", job)
+        self.assertIn("app.kubernetes.io/name: authika-retention", policy)
+        self.assertNotIn("ingress:", policy)
+        self.assertNotIn("sweeper", self.objects(*values)["Deployment"])
+
+    def test_retention_name_fits_a_cron_job(self):
+        done = subprocess.run(["helm", "template", "r" * 53, CHART, "--kube-version", "1.33.0",
+                               *flags((*IMAGE, "retention.enabled=true",
+                                       "retention.existingSecret=sweeper"))],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = done.stdout.split("kind: CronJob")[1]
+        self.assertLessEqual(len(text.split("  name: ")[1].split("\n")[0]), 52)
+
+    def test_refuses_unsafe_retention(self):
+        on = "retention.enabled=true"
+        self.refuse("retention.existingSecret", on)
+        self.refuse("own database login", on, "retention.existingSecret=db",
+                    "database.existingSecret=db")
+        self.refuse("schedule", on, "retention.existingSecret=sweeper", "retention.schedule=hourly")
+        self.refuse("deadlineSeconds", on, "retention.existingSecret=sweeper",
+                    "retention.deadlineSeconds=0")
+        # One more connection than the three pods of a rollout.
+        budget = ("database.existingSecret=db", on, "retention.existingSecret=sweeper")
+        self.objects(*budget, "database.connectionBudget=34")
+        self.refuse("connectionBudget", *budget, "database.connectionBudget=33")
+
 
 class Install(unittest.TestCase):
     @classmethod
@@ -187,6 +236,60 @@ class Install(unittest.TestCase):
             self.helm("uninstall", "--wait")
             self.assertTrue(lab.get("secret", "db"))
             self.assertFalse(lab.get("deployment", "authika"))
+
+    def test_scheduled_retention(self):
+        lab = self.lab
+        realm, client = "80000000-0000-4000-8000-000000000001", "web"
+        role = "authika_retention"
+
+        def sql(text, *args):
+            return lab.k("exec", "-i", "deployment/db", "--", "psql", "-X", "-q", "-At", "-v",
+                         "ON_ERROR_STOP=1", "-U", "postgres", "-d", "authika", *args,
+                         stdin=text).stdout.strip()
+
+        for path in sorted((ROOT / "migrations").glob("*.sql")):
+            sql(path.read_text())
+        password = secrets.token_hex(16)
+        sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
+        sql((ROOT / "deploy/postgres/retention-role.sql").read_text(), "-v", "retention=" + role)
+        sql(f"""INSERT INTO realms(id,slug) VALUES ('{realm}','east');
+            INSERT INTO public_clients(realm_id,client_id) VALUES ('{realm}','{client}');
+            INSERT INTO users(realm_id,id,login) VALUES ('{realm}','{realm}','synthetic');
+            INSERT INTO auth_sessions(realm_id,session_id,user_id,client_id,issued_at,
+                last_activity,idle_seconds,expires_at) VALUES ('{realm}','{realm}','{realm}',
+                '{client}',now()-interval '9 days',now()-interval '9 days',60,
+                now()-interval '8 days');
+            INSERT INTO privacy_schedulers(realm_id,operator_id,assigned_by) VALUES
+                ('{realm}','80000000-0000-4000-8000-000000000007',
+                 '80000000-0000-4000-8000-000000000005');""")
+        host = f"db.{lab.namespace}.svc.cluster.local"
+        lab.apply({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "sweeper"},
+                   "stringData": {"url": f"postgresql://{role}:{password}@{host}:5432/authika"
+                                         "?sslmode=verify-full"}})
+        release = ("--kube-context", lab.context, "-n", lab.namespace)
+        # Midnight on 1 January keeps the schedule out of the way of this test.
+        run("helm", "install", "sweep", CHART, *release, "--wait", "--timeout", "90s",
+            *flags(("image.repository=authika-server", "image.tag=one",
+                    "image.pullPolicy=Never", "replicaCount=1", "database.existingSecret=db",
+                    "database.caConfigMap=db-ca", "retention.enabled=true",
+                    "retention.existingSecret=sweeper", "retention.schedule=0 0 1 1 *")))
+        self.addCleanup(run, "helm", "uninstall", "sweep", *release, check=False)
+
+        def start(name, condition):
+            lab.k("create", "job", name, "--from=cronjob/sweep-authika-retention")
+            lab.k("wait", "--for=condition=" + condition, "job/" + name, "--timeout=90s")
+            return lab.k("logs", "job/" + name).stdout
+
+        with self.subTest("a realm without a policy fails the job"):
+            self.assertIn(f'"failed":["{realm}"]', start("unset", "Failed"))
+            self.assertEqual(sql("SELECT count(*) FROM auth_sessions"), "1")
+        with self.subTest("the next run removes what expired"):
+            sql(f"INSERT INTO privacy_policies(realm_id,session_days,grace_days) "
+                f"VALUES ('{realm}',1,1)")
+            log = start("due", "Complete")
+            self.assertIn('"realms":1,"sessions":1,"accounts":0,"failed":[]', log)
+            self.assertEqual(sql("SELECT count(*) FROM auth_sessions"), "0")
+            self.assertNotIn(password, log)
 
 
 if __name__ == "__main__":

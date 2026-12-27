@@ -1,0 +1,85 @@
+{{- if .Values.retention.enabled }}
+{{- /* Not the server's labels, so the Service and its policies skip these pods. */ -}}
+{{- $name := printf "%s-retention" (include "authika.name" . | trunc 42 | trimSuffix "-") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels: {{- include "authika.retentionLabels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.retention.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # The command retries database errors itself. The next run repeats the rest.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.retention.deadlineSeconds }}
+      template:
+        metadata:
+          labels: {{- include "authika.retentionLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "authika.name" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: retention
+              image: {{ include "authika.image" .Values.image | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: [retention]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              env:
+                - name: AUTHIKA_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef: {name: {{ .Values.retention.existingSecret }}, key: {{ .Values.retention.secretKey }}}
+                {{- if .Values.database.caConfigMap }}
+                - {name: SSL_CERT_FILE, value: "/etc/authika/ca/{{ .Values.database.caKey }}"}
+                {{- end }}
+              resources: {{- toYaml .Values.resources | nindent 16 }}
+              {{- with .Values.database.caConfigMap }}
+              volumeMounts:
+                - {name: ca, mountPath: /etc/authika/ca, readOnly: true}
+              {{- end }}
+          {{- with .Values.database.caConfigMap }}
+          volumes:
+            - name: ca
+              configMap: {name: {{ . }}}
+          {{- end }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "authika.retentionLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "authika.retentionSelector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  # Nothing in. Name resolution and the database only.
+  egress:
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - ports: [{protocol: TCP, port: {{ .Values.database.port }}}]
+{{- end }}
+{{- end }}
