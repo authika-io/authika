@@ -27,6 +27,28 @@ helm install authika deploy/helm/authika \
 - Rendering fails for the tag `latest`, for unknown settings and when a rollout
   could open more connections than `database.connectionBudget`.
 
+## Scheduled retention
+
+The chart can delete expired sessions and accounts every hour. This is off by
+default, because deletion is permanent. First follow the
+[operator steps](privacy.md#scheduled-retention) and store the URL of the
+retention login in its own Secret.
+
+```sh
+helm upgrade authika deploy/helm/authika --reset-then-reuse-values \
+  --set retention.enabled=true --set retention.existingSecret=authika-retention
+```
+
+- Rendering fails without that Secret or when it is the same as the server's.
+- Runs never overlap. A run stops after `retention.deadlineSeconds` and the next
+  one continues.
+- The job fails if any assigned realm fails. Alert on failed jobs and when no
+  job has succeeded for two hours.
+- The job's pods accept no connections. The operator does not create this job.
+
+Start a run by hand with
+`kubectl create job retention-now --from=cronjob/authika-retention`.
+
 ## Autoscaling
 
 Set `autoscaling.enabled=true`. This needs a metrics API such as metrics-server.

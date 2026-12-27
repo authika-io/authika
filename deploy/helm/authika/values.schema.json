@@ -28,6 +28,16 @@
         "connectionsPerReplica": {"type": "integer", "minimum": 1}
       }
     },
+    "retention": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "schedule": {"type": "string", "pattern": "^[0-9A-Za-z*/,-]+( [0-9A-Za-z*/,-]+){4}$"},
+        "existingSecret": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"},
+        "secretKey": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+        "deadlineSeconds": {"type": "integer", "minimum": 60, "maximum": 86400}
+      }
+    },
     "server": {
       "type": "object", "additionalProperties": false,
       "properties": {

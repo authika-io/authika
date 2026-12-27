@@ -25,6 +25,19 @@ database:
   connectionBudget: 60
   connectionsPerReplica: 11
 
+# Deletes expired sessions and accounts on a schedule. Off by default, because
+# deletion is permanent. Read docs/privacy.md before enabling it.
+retention:
+  enabled: false
+  # Five cron fields in UTC.
+  schedule: "17 * * * *"
+  # Secret with the URL of the login from deploy/postgres/retention-role.sql.
+  # The login of the server cannot run retention.
+  existingSecret: ""
+  secretKey: url
+  # A longer run stops. The next one continues.
+  deadlineSeconds: 1800
+
 server:
   maxInFlight: 256
   # Seconds between failing readiness and closing the listener.
