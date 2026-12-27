@@ -27,7 +27,7 @@ bound to the operation for step-up. Apply the same rules to migration brokers.
 | Component in the locked example | Accepted use | Limits and review work |
 |---|---|---|
 | oxide-auth 0.6.1 | Check S256 using the library's required PKCE extension. | The application still handles request validation, single use and replay revocation. RustSec flagged transitive chrono 0.4.46 as unmaintained under [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Recheck maintenance and upgrade or replace the dependency before broadening use. |
-| jsonwebtoken 10.4.0 with aws-lc-rs 1.20.0 | Sign RS256 claims and derive public JWKs. A separate PyJWT client verifies the signature and claims. | Signing alone cannot establish protocol conformance. Review algorithm pinning, issuer-scoped key caching and key rollover with [ADR 0004](0004-keys-and-extensions.md). |
+| jsonwebtoken 12.0.0 with aws-lc-rs 1.20.0 | Sign RS256 claims and derive public JWKs. A separate PyJWT client verifies the signature and claims. | Signing alone cannot establish protocol conformance. Review algorithm pinning, issuer-scoped key caching and key rollover with [ADR 0004](0004-keys-and-extensions.md). |
 | OpenSSL CLI | Generate a fresh RSA key per demo realm. | The executable comes from PATH outside Cargo's lockfile. Use only a trusted local installation. Production requires a managed signing boundary. |
 
 Run `cargo tree --locked -i chrono` and `cargo audit --file Cargo.lock` to

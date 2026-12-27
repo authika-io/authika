@@ -1,19 +1,26 @@
 # Foundations and release evidence status
 
-Checked on 2026-12-27. This page plans and tracks 28 issues. "Built" means code
+Checked on 2026-12-27. This page tracks the open M0 issues and the evidence issues
+of M6. #289, #290, #294, #300 and #305 closed that day. "Built" means code
 or documentation exists with a repeatable check. It never means approved. The
 [release record](security/release-review.md) stays blocked.
 
 ## Foundations
 
+This table covers every open M0 issue.
+
 | Issue | Built | Needed before closing |
 |---|---|---|
-| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, signing plan | A selected signing tool and maintainer approval of the plan |
-| #3 ADRs and threat model | [Threat model](security/threat-model.md) and a checked [control matrix](security/controls.md) | Human review of the ADRs and the matrix |
-| #50 Dependency updates | Weekly proposals for five ecosystems, locked commands enforced by a test | Required reviews and checks on main |
+| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Closing #50 and #64 |
+| #3 ADRs and threat model | [Threat model](security/threat-model.md) and a checked [control matrix](security/controls.md) | Maintainer review of the ADRs and the matrix |
+| #4 Community launch | [Roadmap](../ROADMAP.md), [onboarding](../CONTRIBUTING.md), discussions and private reporting enabled | #60, #62 and a contact test with a person who is not a maintainer |
+| #5 Funding | [Eligibility, costs, budget and drafts](../FUNDING.md) with checked links, no applications | Merge review |
+| #50 Dependency updates | Weekly proposals for five ecosystems, ten updates merged on 2026-12-27, locked commands enforced by a test | Required checks on main |
 | #56 Decision records | ADRs 0001 to 0004 | Named reviewer, date and decision for each |
-| #60 Governance | [Roles and decision process](../GOVERNANCE.md) | Named maintainers and a tested contact channel |
-| #61 Documentation site | Versioned build, version list, link tests and CI artifact | A hosting destination and approval to publish |
+| #60 Governance | [Roles and decision process](../GOVERNANCE.md) | Named maintainers, a conduct contact and a tested channel |
+| #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md) | Pages enabled by an owner and one successful run |
+| #62 Name and logo | [Research and open risks](brand-review.md) | An owner decision on the name |
+| #63 Funding comparison | [Eight programs compared](../FUNDING.md) on 2026-12-27 | Merge review |
 | #64 Release automation | [Draft workflow](release-signing.md) with an approval gate and bundle checks | A protected `release` environment and one trial run from main |
 
 ## Security evidence

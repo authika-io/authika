@@ -1,7 +1,7 @@
 # Authika name and logo review
 
-**Open, 2026-12-18.** No trademark clearance or ownership determination
-has been obtained. Keep legal correspondence and agreements private.
+**Open, updated 2026-12-27.** No trademark clearance or ownership determination
+has been obtained. The research found similar names in the same market. Keep legal correspondence and agreements private.
 
 ## Evidence collected
 
@@ -16,6 +16,43 @@ has been obtained. Keep legal correspondence and agreements private.
   redistribute or register the design still require evidence.
 - Section 6 of the [Apache license](../LICENSE) limits trademark permissions.
   Repository access and the software license do not establish brand ownership.
+
+## Name research on 2026-12-27
+
+These are public web, package registry and trademark mirror results. They are
+not a clearance search and not legal advice.
+
+| Name found | Use | Status seen | Concern |
+|---|---|---|---|
+| [authentik](https://goauthentik.io/) | Open source, self-hosted identity provider by Authentik Security Inc. with OIDC, SAML, SCIM and LDAP | Four US applications filed on 2023-06-01, including [98023804](https://trademarkdir.com/trademark/authentik-98023804), pending and suspended when last mirrored | **High.** Same product type, same audience, similar start and end |
+| [Authica](https://wordpress.org/plugins/authica/) | WordPress login security plugin with passkeys and two-factor login, first released on 2025-10-01 | Its author claims a trademark and says registration is pending. No filing was found | **High.** One letter apart, same sound, related product |
+| [authica on npm](https://www.npmjs.com/package/authica) | Generates login pages for web frameworks, created on 2026-10-30 | Active package from another author | **Medium.** Confusion when installing packages |
+| [Autica](https://markinton.com/trademark/autica-99702686) | US application 99702686 in class 9 for social networking apps | Pending, filed on 2026-03-14 | **Low.** Different purpose, similar sound |
+
+| Place searched | Query | Result |
+|---|---|---|
+| Web search | Authika, Authica, Autika, Autheka | No other product named Authika |
+| crates.io, PyPI, npm | authika | Name not taken |
+| Docker Hub | authika | No public images. Ownership of the name not established |
+| GitHub repositories | authika in name | Only this organization's repositories |
+
+Not completed: direct searches in WIPO, TMview, EUIPO, USPTO and national
+registers, company names, domain ownership, and any image search for the logo.
+These need an interactive session or a professional search.
+
+## Unresolved legal risks
+
+1. The name may be confusingly similar to authentik or Authica. Ask trademark
+   counsel in the intended launch markets before paid promotion, merchandise,
+   a trademark filing or a stable release.
+2. The rights holder is not recorded. The commits come from a personal account,
+   while an organization publishes the project.
+3. The logo's author, sources and any third-party or AI input are not recorded.
+   A shield with a keyhole is a common security symbol, so it may be hard to
+   protect and may resemble existing marks.
+4. Reserving package names prevents squatting but gives no trademark rights.
+
+Changing the name is cheapest now, before a first release or published packages.
 
 ## Owner checklist before launch
 

@@ -8,7 +8,18 @@ Authika remains pre-alpha. This plan does not authorize publishing.
 - Produce per-architecture binary SHA-256, OCI manifest digest and dependency inventory. Binary equality does not imply image equality.
 
 ## Signing proposal
-Evaluate Sigstore keyless signing and GitHub artifact attestations before selecting tools. Pin tool versions and verify provenance before adoption. Use a separate reviewed release workflow with narrowly scoped identity permissions, protected environment approval and no credentials in PR jobs. Sign immutable digests, not mutable tags. Bind provenance to repository, workflow identity and source commit.
+
+| Option | Assessment on 2026-12-27 |
+|---|---|
+| [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations), proposed | Free for public repositories. No long-lived key. Binds the artifact digest to the repository, workflow and commit. Consumers check with `gh attestation verify FILE -R authika-io/authika`. |
+| Sigstore cosign used directly | Same trust model with one more tool to pin and update. Consider it if releases move off GitHub. |
+| Offline RSA key, as in the exercise below | Independent of GitHub, but someone must guard, rotate and revoke the key. |
+
+Adopting attestations adds `id-token: write` and `attestations: write` to the
+protected release job only. Signing records are meant to be permanent, so the
+first signed file must be one that maintainers accept as public.
+
+Pin tool versions and verify provenance before adoption. Use a separate reviewed release workflow with narrowly scoped identity permissions, protected environment approval and no credentials in PR jobs. Sign immutable digests, not mutable tags. Bind provenance to repository, workflow identity and source commit.
 
 ## Consumer verification
 Publish exact verification commands only after tool selection and execution against disposable artifacts. Require expected issuer, repository/workflow identity, artifact digest and provenance subject. Reject missing signatures, incorrect identities, altered bytes and mismatched source commits. Never fall back to unsigned artifacts.
