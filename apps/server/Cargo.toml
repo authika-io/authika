@@ -34,3 +34,7 @@ test = true
 [[example]]
 name = "webhooks"
 test = true
+
+[[example]]
+name = "migration"
+test = true

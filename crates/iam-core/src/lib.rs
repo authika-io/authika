@@ -18,6 +18,7 @@ pub mod client_secrets;
 pub mod devices;
 pub mod email_challenge;
 pub mod flow;
+pub mod legacy_password;
 pub mod mfa_recovery;
 pub mod notifications;
 pub mod organization;

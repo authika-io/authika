@@ -8,7 +8,7 @@ license.workspace = true
 argon2 = { version = "=0.5.3", features = ["std", "zeroize"] }
 sha2 = "=0.10.9"
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "tls-rustls-ring-native-roots"] }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
