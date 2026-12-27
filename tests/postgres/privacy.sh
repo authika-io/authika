@@ -13,4 +13,6 @@ for file in migrations/*.sql examples/privacy/retention.sql; do
 done
 port=$(docker port "$id" 5432/tcp | sed 's/.*://')
 export AUTHIKA_TEST_DATABASE_URL="postgres://postgres:fixture-only@127.0.0.1:$port/authika"
-cargo test --locked -p iam-core --lib postgres::privacy::tests -- --ignored
+AUTHIKA_TEST_PROFILES=0 cargo test --locked -p iam-core --lib postgres::privacy::tests -- --ignored
+docker exec -i "$id" psql -X -q -U postgres -d authika -v ON_ERROR_STOP=1 < examples/authentication/accounts.sql
+AUTHIKA_TEST_PROFILES=1 cargo test --locked -p iam-core --lib postgres::privacy::tests -- --ignored
