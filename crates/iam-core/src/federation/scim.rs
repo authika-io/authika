@@ -195,7 +195,9 @@ impl Service {
         Ok(())
     }
 
-    fn authorize(&self, request: Request<'_>, needed: Access) -> Result<(), Error> {
+    /// Every operation repeats this check. Call it first in a transport, so
+    /// that an unauthenticated body is never read or parsed.
+    pub fn authorize(&self, request: Request<'_>, needed: Access) -> Result<(), Error> {
         if request.realm != self.manager.realm
             || request.connection != self.connection
             || request.state != RealmState::Active

@@ -33,6 +33,10 @@ name = "broker"
 test = true
 
 [[example]]
+name = "scim"
+test = true
+
+[[example]]
 name = "webhooks"
 test = true
 
