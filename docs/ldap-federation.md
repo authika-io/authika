@@ -5,9 +5,10 @@ directory entries become local accounts and who may sign in.
 [`Connector`](../crates/iam-core/src/federation/ldap/client.rs) is the network
 client behind it. No server route uses either one yet.
 
-The client is tested over real sockets and real TLS, but only against a
-synthetic LDAP server written for these tests. OpenLDAP, Samba and Microsoft
-Active Directory have not been tested.
+The client is tested against OpenLDAP 2.6 and a Samba 4.19 domain controller,
+which implements the Active Directory schema and account rules. Microsoft
+Active Directory itself has not been tested. A synthetic server covers the
+faults that real servers do not produce on request.
 
 ## Connection rules
 
@@ -106,6 +107,11 @@ directly inside the domain, and the bind, base and group names must use its
 | Large memberships | A ranged `memberOf` result stops the run |
 | Kerberos, NTLM and certificate sign-in | Not supported |
 
+OpenLDAP returns at most 500 entries to a client by default, which stops the
+run in a larger directory. Raise the limit for the bind account only, for
+example with `limits dn.exact="cn=reader,dc=example,dc=com" size=unlimited`.
+Group mapping needs the `memberof` overlay.
+
 Use an organizational unit as the base. A search from the domain root returns
 referrals to other partitions, which stop the run.
 
@@ -120,5 +126,10 @@ certificates. They cover
 LDAPS, StartTLS refusal and injection, an unknown issuer, a wrong host name, an
 expired certificate, wrong passwords, paging, partial results, malformed
 replies, timeouts and reuse of secret handles across realms or directories.
-Before runtime use, test the client against a disposable
-OpenLDAP server and domain controller, and obtain human security review.
+Obtain human security review before runtime use.
+
+`tests/ldap/live.sh` runs the same client against real OpenLDAP and Samba
+servers with synthetic users. It covers 1,100 entries, both transports, wrong
+roots, names and passwords, group removal, disabled, expired and deleted
+accounts, domain-root referrals, outage and recovery. It needs root and changes
+system directories, so use a disposable machine. CI runs it in `directory.yml`.

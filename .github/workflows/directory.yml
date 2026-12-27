@@ -1,0 +1,26 @@
+name: Directory integration
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  directory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install directory servers without starting them
+        run: |
+          sudo systemctl mask slapd smbd nmbd winbind samba-ad-dc
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends slapd ldap-utils samba samba-ad-dc samba-ad-provision
+      - name: Test against OpenLDAP and a Samba domain controller
+        env:
+          AUTHIKA_DISPOSABLE: "1"
+        run: bash tests/ldap/live.sh

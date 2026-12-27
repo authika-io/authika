@@ -352,6 +352,8 @@ impl Drop for Connector {
 }
 
 #[cfg(test)]
+mod live;
+#[cfg(test)]
 mod server;
 #[cfg(test)]
 mod tests;
