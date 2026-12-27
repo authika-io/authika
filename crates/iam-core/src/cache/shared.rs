@@ -11,7 +11,7 @@ use rustls::{
 use std::{
     fmt,
     io::{Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -139,11 +139,10 @@ struct Connection {
 impl Connection {
     fn open(settings: &Settings, until: Instant) -> Result<Self, Fault> {
         // Resolve again on every attempt so that a failover can move the name.
-        let address = (settings.host.as_str(), settings.port)
+        let addresses: Vec<_> = (settings.host.as_str(), settings.port)
             .to_socket_addrs()?
-            .next()
-            .ok_or(Fault)?;
-        let socket = TcpStream::connect_timeout(&address, left(until)?)?;
+            .collect();
+        let socket = dial(&addresses, until)?;
         socket.set_nodelay(true)?;
         let session = ClientConnection::new(settings.tls.clone(), settings.name.clone())?;
         let mut connection = Self {
@@ -233,6 +232,19 @@ impl Connection {
         self.pending.extend_from_slice(&chunk[..n]);
         Ok(())
     }
+}
+
+/// Try every address in order. A dual-stack name often resolves to an address
+/// that nobody listens on.
+fn dial(addresses: &[SocketAddr], until: Instant) -> Result<TcpStream, Fault> {
+    for (index, address) in addresses.iter().enumerate() {
+        // Share the time, so a silent address leaves some for the next.
+        let share = left(until)? / (addresses.len() - index) as u32;
+        if let Ok(socket) = TcpStream::connect_timeout(address, share) {
+            return Ok(socket);
+        }
+    }
+    Err(Fault)
 }
 
 fn left(until: Instant) -> Result<Duration, Fault> {

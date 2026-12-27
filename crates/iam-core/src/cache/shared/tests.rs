@@ -170,6 +170,20 @@ fn settings_reject_weak_or_ambiguous_input() {
 }
 
 #[test]
+fn a_dead_address_does_not_hide_the_next_one() {
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead = closed.local_addr().unwrap();
+    drop(closed);
+    let open = TcpListener::bind("127.0.0.1:0").unwrap();
+    let live = open.local_addr().unwrap();
+    let until = Instant::now() + DEADLINE;
+    let socket = dial(&[dead, live], until).ok().unwrap();
+    assert_eq!(socket.peer_addr().unwrap(), live);
+    assert!(dial(&[dead], until).is_err());
+    assert!(dial(&[], until).is_err());
+}
+
+#[test]
 #[ignore = "requires redis-server and openssl"]
 fn nodes_agree_on_versions_and_expiry() {
     let server = Server::start();
