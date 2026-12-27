@@ -21,7 +21,7 @@ builds a complete example. Use exactly these root fields.
 | Field | Contents |
 | --- | --- |
 | version | String `1.0.0` |
-| review | Existing five-gate record. Replace every evidence location and remediation_record with a digest of its supporting bytes. The two architecture references identify distinct server binaries. |
+| review | Existing six-gate record. Replace every evidence location and remediation_record with a digest of its supporting bytes. The two architecture references identify distinct server binaries. |
 | notes | Digest of the candidate release notes |
 | risks | Digest of the written residual risk disposition |
 | signoffs | Object containing security, release and maintainer record digests |

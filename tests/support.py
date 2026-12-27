@@ -1,5 +1,5 @@
 """Exercise the support table rules with synthetic release lines."""
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import json
 import subprocess
@@ -36,6 +36,24 @@ class Support(unittest.TestCase):
                        dict(note="extra")]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 load([LINES[0] | change, LINES[1]])
+
+    def test_calendar_years_and_leap_days(self):
+        for start, last in [("2032-01-01", "2032-12-31"), ("2032-02-29", "2033-02-28")]:
+            row = LINES[1] | dict(released=start, announced=start, end_of_support=last)
+            load([row])
+            with self.assertRaises(ValueError):
+                load([row | dict(end_of_support=(date.fromisoformat(last) - timedelta(days=1)).isoformat())])
+
+    def test_duplicate_fields_and_private_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "lines.json"
+            for data in [json.dumps([LINES[0]]).replace('"lts": true', '"lts": false, "lts": true'),
+                         json.dumps([LINES[0] | dict(released="private-value")])]:
+                table.write_text(data)
+                result = subprocess.run([sys.executable, "-B", "tools/release/support.py", str(table),
+                                         "1.0.0", "2031-01-01"], cwd=ROOT, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn(b"private-value", result.stderr)
 
     def test_command(self):
         published = ROOT / "docs/support-lines.json"

@@ -6,11 +6,16 @@ from pathlib import Path
 import re
 import sys
 
+# Main push workflows only. Manual and path-filtered runs have separate evidence.
+CI = {"audit", "ci", "email", "evidence", "postgres", "realm-persistence",
+      "recovery", "reproducibility", "sdk"}
 GATES = {
-    "assessment": {"signed_scope", "coverage", "report", "independent_retest"},
+    "ci": CI,
+    "assessment": {"signed_scope", "coverage", "report", "independent_retest",
+                   "architecture", "tenant_isolation", "crypto_review", "oauth_review"},
     "oidc": {"suite_version", "plan", "results", "exclusions"},
     "recovery": {"objectives", "timings", "integrity", "disabled_users", "rollback"},
-    "upgrade": {"schema", "tenant_counts", "replay", "compatibility", "fallback"},
+    "upgrade": {"schema", "tenant_counts", "replay", "compatibility", "fallback", "clean_install", "interoperability", "regression"},
     "artifacts": {"amd64", "arm64", "scans", "signatures", "provenance", "verification"},
 }
 SCOPE = {"commit", "image", "sbom"}
@@ -55,7 +60,20 @@ def check(record, scope):
                          "result", "evidence"}
         if name == "oidc":
             names.add("mandatory_failures")
+        if name == "ci":
+            names.add("runs")
         fields(gate, names, name)
+        if name == "ci":
+            fields(gate["runs"], CI, "main workflow runs")
+            seen = set()
+            for workflow, run in gate["runs"].items():
+                fields(run, {"id", "conclusion", "head_sha"}, "workflow run")
+                number = run["id"]
+                require(type(number) is int and number > 0 and number not in seen,
+                        "expected unique positive workflow run IDs")
+                seen.add(number)
+                require(run["head_sha"] == scope["commit"] and run["conclusion"] == "success",
+                        f"{workflow} needs a successful run on this candidate")
         require(all(gate[k] == scope[k] for k in SCOPE), f"{name} candidate mismatch")
         require(gate["result"] == "pass", f"{name} did not pass")
         if name == "oidc":
