@@ -5,10 +5,10 @@ available for the AWS-LC build. In another terminal with PyJWT[crypto] available
 run `python3 tests/oidc.py` without optimization. Requires free loopback port
 8081. The test intercepts the callback before making any request to port 9000.
 
-Each of /east and /west has a distinct in-memory signing key, public client
-(east-web or west-web), simulated user (east-alice or west-alice) and session
+Each of /east and /west has a distinct in-memory signing key, public web client
+(east-web or west-web), public [native client](#native-clients-260-263), simulated user (east-alice or west-alice) and session
 store. Discover at http://127.0.0.1:8081/east/.well-known/openid-configuration.
-Register only http://127.0.0.1:9000/callback. Use openid, state, nonce and S256.
+The web client registers only http://127.0.0.1:9000/callback. Use openid, state, nonce and S256.
 The client must check state, issuer, signature, audience, expiry and nonce.
 Use the opaque bearer at /east/userinfo and POST /east/logout. Logout revokes
 the session, including refresh. Offline ID tokens remain valid until expiry.
@@ -48,9 +48,10 @@ Type one command per line in the server terminal. For example, try
 exercise the other realm. Keep standard input under operator control.
 The HTTP API has no administrative endpoints.
 
-Each fixture contains one user and one public client. Disabling either immediately
-clears that realm's pending codes and sessions under the same lock used for
-exchange. Enabling one principal leaves any other disabled principal blocked.
+Each fixture contains one user, one public web client and one public native
+client. Disabling the user immediately clears that realm's pending codes and
+sessions under the same lock used for exchange. Disabling a client clears only
+the grants of that client. Enabling one principal leaves any other disabled principal blocked.
 After reactivation, start a new flow. Replaying a redeemed code also revokes
 its session, even after refresh. A leaked code can therefore interrupt a
 demo session. Never log codes or bearer credentials.
@@ -61,9 +62,9 @@ and expiration. The Python client additionally checks code replay after rotation
 ## Revocation (#96)
 
 POST form-encoded `client_id` and `token` to the discovered
-`revocation_endpoint` (for example `/east/revoke`). The demo supports one
-public client per realm. The identifier selects the registered client,
-while possession of the token enables revocation. No client secret or
+`revocation_endpoint` (for example `/east/revoke`). The identifier selects
+one of the realm's two registered public clients, while possession of the
+token enables revocation. A client can revoke only its own grants. No client secret or
 Authorization header is accepted. Keep credentials out of URLs and logs.
 
 Revoking a current unexpired access token or a current or previously rotated
@@ -79,8 +80,8 @@ Require security review before extending this model beyond synthetic users.
 
 ## Exact callback checks (#84)
 
-Each realm has one synthetic public client with the same fixed loopback
-callback. The authorize and code exchange handlers compare the decoded
+Each realm has one synthetic web client with the same fixed loopback
+callback. Its native client has a different fixed callback, described below. The authorize and code exchange handlers compare the decoded
 parameter byte for byte with that registration. They never normalize the
 URI, follow the callback, accept a variable port or redirect to a supplied
 return target. The successful redirect is built from the registered constant.
@@ -95,9 +96,34 @@ wrong callback consumes the code, so retry requires a fresh authorization.
 The separate [registration policy](identity-storage.md) describes the database
 constraints. An exact match cannot prove that a registered site never forwards
 a code to another destination. Review callback ownership and forwarding
-behavior before approval. Production registration and native app callbacks
-remain blocked on identity, authorization and protocol review. This demo
-does not support custom schemes or dynamic loopback ports.
+behavior before approval. Production registration, including native app
+callbacks, remains blocked on identity, authorization and protocol review.
+This demo accepts one fixed custom scheme for its synthetic native clients
+and no dynamic loopback ports.
+
+## Native clients (#260, #263)
+
+A phone app cannot receive a loopback web callback from the system browser.
+Each realm therefore registers a second public client, `east-native` or
+`west-native`, with the one callback `io.authika.demo:/callback`. This is the
+private-use scheme form of RFC 8252 section 7.1, with a single slash. Neither
+client can use the other's callback. All other rules are the same as for the
+web client: S256, state, nonce, `iss` in the callback, one-use codes, rotating
+refresh tokens and the same request limits, which both clients share.
+
+- A code or refresh token works only with the client that received it. The
+  other client's attempt fails and leaves the grant intact, except that a
+  wrong client consumes an authorization code.
+- To sign out, POST `client_id` and the current refresh token to `/revoke`.
+  It ends the grant even when the access token has expired. The form of
+  `/logout` that redirects is for the web client only.
+- `disable east east-native` in the console ends only native grants.
+
+Any app on a device can claim a custom scheme, so the scheme does not identify
+the app. PKCE keeps an intercepted code useless without its verifier. Use an
+authentication session that returns the callback to the app that started it.
+Production registration should prefer claimed HTTPS links. This part has not
+had a protocol review. It needs one before use beyond synthetic users.
 
 ## Refresh replay during concurrent requests (#95)
 
