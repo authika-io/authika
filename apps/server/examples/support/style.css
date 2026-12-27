@@ -1,0 +1,9 @@
+:root { color-scheme: light dark; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem; }
+h1 { font-size: 1.5rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .6rem .75rem .6rem 0; border-bottom: 1px solid #8886; text-align: left; vertical-align: top; }
+.act { color: light-dark(#a11212, #ff9c93); font-weight: 600; }
+.unknown { color: light-dark(#6b4a00, #f0c365); font-weight: 600; }
+.normal { color: light-dark(#175c2e, #8ddba4); }

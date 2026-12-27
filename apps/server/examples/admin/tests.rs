@@ -185,3 +185,62 @@ async fn form_access_and_errors() {
     h.insert("origin", "http://foreign.invalid".parse().unwrap());
     assert!(!trusted(&h));
 }
+
+#[tokio::test]
+async fn listing_is_paginated_and_realm_scoped() {
+    let (router, c) = fixture();
+    let mut deleted = String::new();
+    for (cred, realm, id) in [
+        (1, "east", "carol"),
+        (1, "east", "alice"),
+        (1, "east", "gone"),
+        (1, "east", "bob"),
+        (2, "west", "mallory"),
+    ] {
+        let body = format!("realm={realm}&kind=user&id={id}&operation=create&label={id}");
+        let version = check(&router, &c[cred], &body, Status::OK).await;
+        if id == "gone" {
+            deleted = version;
+        }
+    }
+    let body = format!("realm=east&kind=user&id=gone&operation=delete&version={deleted}");
+    check(&router, &c[1], &body, Status::OK).await;
+
+    let list = "realm=east&operation=list&kind=user";
+    // The read-only viewer can list. Tombstones and the other realm stay hidden.
+    let (status, page) = send(&router, "/api", &c[3], &format!("{list}&limit=2")).await;
+    assert_eq!(status, Status::OK);
+    assert!(page.contains(r#""id":"alice""#) && page.contains(r#""id":"bob""#));
+    assert!(page.ends_with(r#""next":"bob"}"#) && !page.contains("carol"));
+    let (_, page) = send(&router, "/api", &c[3], &format!("{list}&cursor=bob")).await;
+    assert!(page.contains(r#""id":"carol""#) && page.ends_with(r#""next":null}"#));
+    assert!(!page.contains("gone") && !page.contains("mallory") && !page.contains("alice"));
+    let (_, page) = send(&router, "/api", &c[3], &format!("{list}&limit=3")).await;
+    assert!(page.contains("carol") && page.ends_with(r#""next":null}"#));
+    let (_, page) = send(&router, "/api", &c[3], &list.replace("user", "client")).await;
+    assert_eq!(page, r#"{"items":[],"next":null}"#);
+
+    check(&router, &c[2], list, Status::FORBIDDEN).await;
+    check(&router, "invalid", list, Status::UNAUTHORIZED).await;
+    let realms = list.replace("user", "realm");
+    check(&router, &c[1], &realms, Status::FORBIDDEN).await;
+    check(&router, &c[0], &realms, Status::BAD_REQUEST).await;
+    let read = "realm=east&kind=user&operation=read";
+    for invalid in [
+        format!("{list}&limit=0"),
+        format!("{list}&limit=101"),
+        format!("{list}&limit=x"),
+        format!("{list}&cursor=Not_A_Slug"),
+        format!("{list}&id=alice"),
+        format!("{list}&label=alice"),
+        format!("{list}&version=1"),
+        read.into(),
+        format!("{read}&id=alice&limit=2"),
+        format!("{read}&id=alice&cursor=a"),
+    ] {
+        check(&router, &c[1], &invalid, Status::BAD_REQUEST).await;
+    }
+    let (status, page) = send(&router, "/", &c[3], list).await;
+    assert_eq!(status, Status::OK);
+    assert!(page.contains("Records: alice, bob, carol."));
+}

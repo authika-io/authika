@@ -39,6 +39,9 @@ For M2, try the [offline provider callbacks](docs/m2-oidc-broker.md),
 [first broker login](docs/m2-broker.md) and [signed audit webhooks](docs/m2-webhooks.md).
 These exercises use synthetic identities and in-process delivery.
 
+For M4, see [audit controls](docs/m4-audit.md), [security analytics](docs/m4-analytics.md)
+and [configuration, CLI and status pages](docs/m4-operations.md).
+
 ## Standalone SDKs
 
 Choose the repository for your application. Each SDK includes its own setup instructions.

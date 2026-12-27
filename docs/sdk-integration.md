@@ -48,6 +48,9 @@ Only the harness handles refresh credentials. These checks cover SDK consumption
 of rotated access tokens. They do not certify SDK-managed refresh or compliance
 with an external provider.
 
+See the [SDK contract](sdk-contract.md) for key rollover, admin clients and
+their live checks.
+
 ## Maven Central throttling
 
 The Java verifier retries an explicit Maven Central artifact transfer

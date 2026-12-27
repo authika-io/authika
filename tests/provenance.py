@@ -7,9 +7,11 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import provenance
 from tools.provenance import REGISTRY, index_path, report
 
 
@@ -71,6 +73,60 @@ class Provenance(unittest.TestCase):
                 altered = self.metadata["packages"][0] | {key: value}
                 with self.assertRaises(ValueError):
                     report(self.lock, self.metadata | {"packages": [altered]}, None)
+
+    def rebuild(self, manifest, commit):
+        """Replace the synthetic crate and return its checksum and lockfile."""
+        self.manifest.write_bytes(manifest)
+        files = [("Cargo.toml", manifest)]
+        if commit:
+            files.append((".cargo_vcs_info.json", json.dumps({"git": {"sha1": commit}}).encode()))
+        with tarfile.open(self.archive, "w:gz") as crate:
+            for name, content in files:
+                entry = tarfile.TarInfo("demo-1.0.0/" + name)
+                entry.size = len(content)
+                crate.addfile(entry, io.BytesIO(content))
+        checksum = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.index.write_bytes(b"\x001.0.0\x00" + json.dumps(
+            dict(name="demo", vers="1.0.0", cksum=checksum)).encode() + b"\x00")
+        return checksum, (f'[[package]]\nname="demo"\nversion="1.0.0"\nsource="{REGISTRY}"\n'
+                          f'checksum="{checksum}"\n').encode()
+
+    def assert_reviewed(self, lock, metadata, accepted, rejected):
+        for reviewed in rejected:
+            with patch.object(provenance, "REVIEWED", reviewed), self.assertRaises(ValueError):
+                report(lock, metadata, None)
+        with patch.object(provenance, "REVIEWED", accepted):
+            record, = report(lock, metadata, None)["packages"]
+        self.assertTrue(record["reviewed_exception"])
+        return record
+
+    def test_reviewed_repository(self):
+        checksum, lock = self.rebuild(
+            b'[package]\nname="demo"\nversion="1.0.0"\nlicense="MIT"\n', "b"*40)
+        package = self.metadata["packages"][0] | {"repository": None}
+        metadata = self.metadata | {"packages": [package]}
+        url = "https://example.test/demo"
+        good = {("demo-1.0.0", checksum): (url, "b"*40)}
+        record = self.assert_reviewed(lock, metadata, good, [
+            {}, {("demo-1.0.0", "0"*64): (url, "b"*40)},
+            {("demo-1.0.1", checksum): (url, "b"*40)},
+            {("demo-1.0.0", checksum): (url, "c"*40)},
+            {("demo-1.0.0", checksum): (url, None)}])
+        self.assertEqual(record["repository"], url)
+        # A record never overrides inconsistent metadata.
+        altered = package | {"repository": "https://other.example.test"}
+        with patch.object(provenance, "REVIEWED", good), self.assertRaises(ValueError):
+            report(lock, metadata | {"packages": [altered]}, None)
+
+    def test_reviewed_missing_commit(self):
+        checksum, lock = self.rebuild(self.manifest.read_bytes(), None)
+        url = "https://example.test/demo"
+        record = self.assert_reviewed(
+            lock, self.metadata, {("demo-1.0.0", checksum): (url, None)}, [
+                {}, {("demo-1.0.0", "0"*64): (url, None)},
+                {("demo-1.0.0", checksum): (url, "b"*40)},
+                {("demo-1.0.0", checksum): ("https://other.example.test", None)}])
+        self.assertIsNone(record["upstream_commit"])
 
     def test_short_names(self):
         for name, path in [("A", "1/a"), ("ab", "2/ab"), ("abc", "3/a/abc")]:

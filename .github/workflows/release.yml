@@ -1,0 +1,103 @@
+name: Draft unsigned release
+# Start manually from main after a manual reproducibility run has passed.
+# The result is a draft. A maintainer decides separately whether to publish it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Workspace version without a v prefix
+        required: true
+        type: string
+      build_run:
+        description: ID of the manual reproducibility run at this commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      BUILD_RUN: ${{ inputs.build_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -B tests/bundle.py
+      - run: python3 -B tools/supply_chain.py policy
+      - name: Require passing checks and a matching build at this commit
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" > "$RUNNER_TEMP/runs.json"
+          python3 -B tools/release/bundle.py preflight "$RUNNER_TEMP/runs.json" "$GITHUB_SHA" "$BUILD_RUN"
+      - name: Collect the rebuilt candidates and dependency evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --pattern "unsigned-*-$GITHUB_SHA-*" --dir candidates
+          mv candidates/unsigned-ubuntu-latest-* amd64
+          mv candidates/unsigned-ubuntu-24.04-arm-* arm64
+          cd "$GITHUB_WORKSPACE"
+          cargo fetch --locked
+          python3 -B tools/provenance.py > "$RUNNER_TEMP/provenance.json"
+          for arch in amd64 arm64; do
+            python3 -B tools/supply_chain.py licenses "$RUNNER_TEMP/provenance.json" "$RUNNER_TEMP/$arch/server.cdx.json"
+          done
+      - name: Assemble and verify the bundle
+        run: |
+          set -euo pipefail
+          python3 -B tools/release/bundle.py assemble "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/amd64" "$RUNNER_TEMP/arm64" "$RUNNER_TEMP/provenance.json" "$RUNNER_TEMP/bundle"
+          cat "$RUNNER_TEMP/bundle/SHA256SUMS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    needs: assemble
+    # Configure required reviewers on this environment before the first use.
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require a protected environment
+        run: |
+          set -euo pipefail
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')
+          test "$rules" -gt 0 || { echo 'The release environment has no required reviewers' >&2; exit 1; }
+      - name: Reverify the bundle and create a draft
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-bundle --dir "$RUNNER_TEMP/bundle"
+          python3 -B tools/release/bundle.py verify "$RUNNER_TEMP/bundle" "$VERSION" "$GITHUB_SHA"
+          if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/v$VERSION"; then
+            echo 'This version is already tagged' >&2
+            exit 1
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo 'A release for this version already exists' >&2
+            exit 1
+          fi
+          gh release create "v$VERSION" "$RUNNER_TEMP"/bundle/* --repo "$GITHUB_REPOSITORY" \
+            --draft --prerelease --target "$GITHUB_SHA" --title "Authika $VERSION" \
+            --notes "Unsigned pre-alpha candidate from $GITHUB_SHA. Not for production use."

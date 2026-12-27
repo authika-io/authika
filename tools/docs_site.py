@@ -24,11 +24,15 @@ SECTIONS = {
 }
 # Include companion documents only in versions where those features exist.
 for section, names in {
-    "Start here": ["configuration", "kubernetes", "tracing"],
+    "Start here": ["configuration", "production", "sizing", "kubernetes", "tracing"],
     "Design": ["flow-engine", "high-availability", "multi-region"],
-    "Storage": ["identity-storage", "migrations", "user-search", "query-performance"],
-    "Security": ["security/provenance", "security/sbom", "security/incident-response"],
-    "Delivery": ["benchmarks", "testing", "api-deprecation", "backward-compatibility"],
+    "Storage": ["identity-storage", "migrations", "user-search", "query-performance",
+                "backup", "privacy"],
+    "Security": ["security/provenance", "security/sbom", "security/incident-response",
+                 "security/controls", "security/cryptography", "security/disclosure",
+                 "security/supply-chain"],
+    "Delivery": ["benchmarks", "testing", "api-deprecation", "backward-compatibility",
+                 "support-policy", "oidc-conformance", "release-evidence"],
 }.items():
     for name in names:
         if (ROOT / "docs" / (name + ".md")).is_file():
@@ -190,7 +194,28 @@ def build(output, version):
 <main><small>Authika / {version} · Pre-alpha</small>{body}</main></body></html>"""
             (stage / PAGES[page]).write_text(html, encoding="utf-8")
         stage.rename(destination)
+    write_index(output)
     return destination / "index.html"
+
+
+def write_index(output):
+    """List every built version, newest release first and dev last."""
+    releases = [d.name for d in output.iterdir()
+                if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", d.name) and (d / "index.html").is_file()]
+    releases.sort(key=lambda name: [int(part) for part in name[1:].split(".")], reverse=True)
+    if (output / "dev/index.html").is_file():
+        releases.append("dev")
+    items = "".join(f'<li><a href="{name}/index.html">{name}</a></li>' for name in releases)
+    html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'">
+<title>Authika documentation versions</title><link rel="stylesheet" href="{releases[0]}/style.css">
+<body><main><h1>Authika documentation</h1><ul>{items}</ul></main></body></html>"""
+    # Replace in one step so readers never see a partial list.
+    with TemporaryDirectory(dir=output) as temp:
+        staged = Path(temp) / "index.html"
+        staged.write_text(html, encoding="utf-8")
+        staged.replace(output / "index.html")
 
 
 if __name__ == "__main__":

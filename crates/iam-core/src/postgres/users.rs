@@ -68,7 +68,7 @@ fn validate(
     Ok(())
 }
 
-/// No physical deletion path exists until retention and revocation are integrated.
+/// Deletion runs only through the retention path in the privacy module.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeletionBlock {
     RequiresDisablement,
