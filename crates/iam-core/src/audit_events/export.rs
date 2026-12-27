@@ -287,7 +287,7 @@ mod tests {
         let mut j = ready();
         for caller in [None, Some(foreign(EXPORTER)), Some(WRITER), Some(READER)] {
             assert!(matches!(
-                j.export(caller, 3 * DAY, 9..1, allow),
+                j.export(caller, 3 * DAY, 9..9, allow),
                 Err(Error::Denied)
             ));
         }
