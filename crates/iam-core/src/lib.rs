@@ -25,6 +25,7 @@ pub mod federation;
 pub mod flow;
 pub mod grants;
 pub mod impersonation;
+pub mod legacy_password;
 pub mod localization;
 pub mod mfa_recovery;
 pub mod notifications;

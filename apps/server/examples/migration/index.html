@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authika demo migration review</title>
+<main>
+<h1>Authika demo migration review</h1>
+<p role="status"><!-- message --></p>
+<!-- details -->
+<p>Use only synthetic data and a disposable database. One person proposes, another approves and a third applies.</p>
+<form method="post" action="/" autocomplete="off">
+<fieldset>
+<legend>Identify yourself</legend>
+<p><label>Demo credential <input type="password" name="credential" autocomplete="off" required></label></p>
+<p><label>Realm <select name="realm"><option>east</option><option>west</option></select></label></p>
+</fieldset>
+<fieldset>
+<legend>Choose an operation</legend>
+<p><label>Operation <select name="operation"><option>view</option><option>propose</option><option>approve</option><option>apply</option><option>rollback</option><option>history</option></select></label></p>
+<p><label>Job (leave empty for a new proposal) <input name="job" size="38" maxlength="36"></label></p>
+<p><label>Plan ID you reviewed (approve, apply and rollback) <input name="plan" size="66" maxlength="64"></label></p>
+<p><label>Show events after number (history) <input name="after" inputmode="numeric" maxlength="19"></label></p>
+<p><label>Plan document (propose)<br><textarea name="document" rows="12" cols="80" spellcheck="false"></textarea></label></p>
+<p>Imported accounts and clients stay disabled. Rollback stops if anyone has changed or used them.</p>
+</fieldset>
+<button type="submit">Run operation</button>
+</form>
+</main>
+</html>
