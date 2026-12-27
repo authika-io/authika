@@ -68,10 +68,15 @@ source commit does not prove that the published package matches it.
 
 ## Exceptions
 
-| Package | Reason | Owner and expiry |
-|---|---|---|
-| chrono 0.4.46 through oxide-auth 0.6.1 | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html), unmaintained. Demo only, not in the server. | Needs a named owner and date |
-| webauthn-rs family and crypto-glue, MPL-2.0 | Tests only. Shipping them needs a license decision. | Needs a named owner before runtime use |
+The project owner, GitHub `walidjlidi`, took ownership of these 11 exceptions on
+2026-12-27. They end on 2027-06-30, or earlier if a version or checksum changes.
+
+| Packages | Reason | Control | Remediation |
+|---|---|---|---|
+| chrono 0.4.46 through oxide-auth 0.6.1 | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html), unmaintained | Used by the demo issuer only. The server inventory does not contain it. | Replace or drop oxide-auth before the issuer leaves the examples |
+| crypto-glue 0.2.3, webauthn-rs, webauthn-rs-core, webauthn-rs-proto, webauthn-attestation-ca and webauthn-authenticator-rs 0.6.3 | MPL-2.0 license | Used by tests only. The license check fails if one reaches the server. | Decide on the license before shipping passkeys |
+| cranelift-assembler-x64 and cranelift-assembler-x64-meta 0.135.12, wasmtime-internal-core 48.0.12 | No repository name in the package | Checksum and commit pinned in [provenance](../../tools/provenance.py) | Recheck on every Wasmtime update |
+| embedded-io 0.4.0 | No upstream commit in the package | Checksum pinned, never compiled | Remove when no locked package references it |
 
 Add an exception only with an owner, reason, compensating control and expiry.
 Approved license names are listed in [the tool](../../tools/supply_chain.py).
@@ -91,7 +96,8 @@ The pinned checksums in [provenance](../../tools/provenance.py) still apply.
 Keep a private JSON array of records with string fields `package`,
 `version`, `reason`, `owner`, `reviewer`, `control`, `remediation` and
 `expires`. Use a separate reviewer and record the first day the decision
-is invalid in UTC as YYYY-MM-DD. No owners or approvals have been assigned.
+is invalid in UTC as YYYY-MM-DD. For the exceptions above that is 2027-07-01.
+No separate reviewer has been named, so this release check still fails.
 
 ```sh
 cargo audit --json > audit.json
