@@ -5,7 +5,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
   postgres:
-    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    image: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "authika", "-d", "authika"]
       interval: 2s
@@ -18,11 +18,12 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      # Images from 18 on keep data in a directory per major version below here.
+      - postgres-19-data:/var/lib/postgresql
   mailpit:
     image: axllent/mailpit:v1.35@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     ports:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 volumes:
-  postgres-data:
+  postgres-19-data:
