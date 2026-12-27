@@ -8,6 +8,8 @@ Use a fresh event UUID, realm UUID, Unix timestamp in seconds and a success or f
 
 The schema excludes free text, headers, IP addresses, passwords, email addresses and tokens. Treat the remaining pseudonymous IDs as personal data. Only login events produce an analytics projection containing the event ID, realm, UTC day and outcome category.
 
+Agent activity is an additive event kind in version 1. It records the agent, the accountable person, the exact permission and whether the event describes a decision or an execution. The actor filter matches either identity. The [agent guide](agent-identities.md) explains the two phases. The synthetic webhook notice cannot describe this kind, so that exercise refuses it.
+
 ## Delivery and retrieval
 
 Serialize writes. A trusted idempotent sink must accept a new event before it becomes searchable. Identical retries within retention return a duplicate result. Changed payloads with the same ID conflict. A failed sink or a full 4,096-record journal refuses new events. Callers must surface these failures and coordinate delivery with the protected mutation.

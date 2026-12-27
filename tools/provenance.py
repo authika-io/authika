@@ -12,6 +12,25 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
+# Exceptions for incomplete publisher metadata. Each entry pins one archive to
+# a repository and commit. The first three crates omit the repository, which
+# the wasmtime crate declares for the same commit. embedded-io has no commit
+# reference. It is locked through an optional feature and never compiled.
+# Review every entry again when a version or checksum changes.
+WASMTIME = ("https://github.com/bytecodealliance/wasmtime",
+            "41bebab129cd4beef397c702738ac0685c6b63d1")
+REVIEWED = {
+    ("cranelift-assembler-x64-0.135.12",
+     "3e47c69ebe7c131d863ea4c02108172896eda698e6c6860209d87bf99a2ab9b6"): WASMTIME,
+    ("cranelift-assembler-x64-meta-0.135.12",
+     "4454f050afe9e7ffed5e8ccd672fed5a5a1ed1b23276f0c67d24387321ad65d2"): WASMTIME,
+    ("wasmtime-internal-core-48.0.12",
+     "a2b1a3d30cbdf4f0a7acc07969f150d5d0a8e6bfe67a6a3e93a7f2fe40a33837"): WASMTIME,
+    ("embedded-io-0.4.0",
+     "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"):
+        ("https://github.com/embassy-rs/embedded-io", None),
+}
+
 
 def check(ok, message):
     if not ok:
@@ -57,15 +76,28 @@ def verify(package, checksum):
             raw = read("Cargo.toml")
             check(raw == manifest.read_bytes(), f"{label}: extracted manifest mismatch")
             metadata = tomllib.loads(raw.decode())["package"]
-            commit = json.loads(read(".cargo_vcs_info.json"))["git"]["sha1"]
-    check(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit),
-          f"{label}: missing upstream reference")
+            commit = None
+            if f"{label}/.cargo_vcs_info.json" in crate.getnames():
+                commit = json.loads(read(".cargo_vcs_info.json"))["git"]["sha1"]
+                check(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit),
+                      f"{label}: missing upstream reference")
+    undeclared = "repository" not in metadata and package["repository"] is None
+    reviewed = commit is None or undeclared
+    if reviewed:
+        repository, revision = REVIEWED.get((label, checksum), (None, None))
+        check(repository is not None and revision == commit
+              and (undeclared or metadata.get("repository") == repository),
+              f"{label}: missing repository or upstream reference")
+        metadata["repository"] = repository
+        if undeclared:
+            package = package | {"repository": repository}
     for key in ("name", "version", "license", "repository"):
         check(isinstance(metadata.get(key), str) and metadata[key].strip()
               and metadata[key] == package[key], f"{label}: missing or inconsistent {key}")
     check(metadata["repository"].startswith("https://"), f"{label}: non-HTTPS upstream")
     return {"name": name, "version": version, "sha256": checksum,
             "license": metadata["license"], "repository": metadata["repository"],
+            "reviewed_exception": reviewed,
             "upstream_commit": commit, "release": f"https://crates.io/crates/{name}/{version}"}
 
 

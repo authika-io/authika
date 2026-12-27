@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/iam-core", "apps/server"]
+members = ["crates/iam-core", "crates/plugin-contract", "crates/plugin-host", "apps/server"]
+exclude = ["examples/plugins"]
 resolver = "2"
 
 [workspace.package]

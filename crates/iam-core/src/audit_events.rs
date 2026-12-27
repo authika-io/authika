@@ -1,10 +1,17 @@
 //! Bounded single-writer audit rehearsal. All timestamps are trusted Unix seconds.
 //! The application resolves current principals, event IDs and resource ownership.
-use crate::{analytics, organization::RealmUser};
+use crate::{agents::activity::Activity, analytics, organization::RealmUser};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const DAY: u64 = 86400;
+pub mod export;
+pub mod integrity;
+pub mod retention;
+pub mod siem;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub(crate) const DAY: u64 = 86400;
 const CAPACITY: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,7 +20,7 @@ pub enum Outcome {
     Failure,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Create,
     Update,
@@ -23,7 +30,7 @@ pub enum Action {
     Revoke,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Resource {
     Realm,
     User,
@@ -49,6 +56,7 @@ pub enum Details {
         target: Target,
         action: Action,
     },
+    Agent(Activity),
 }
 
 /// No free text, credentials, addresses, tokens, Debug or wire deserialization.
@@ -63,7 +71,7 @@ pub struct EventV1 {
 
 impl EventV1 {
     pub const SCHEMA_VERSION: u8 = 1;
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let local = |actor: RealmUser| {
             actor.realm == self.realm && !actor.user.is_nil() && actor.user != self.id
         };
@@ -80,6 +88,11 @@ impl EventV1 {
                         && !target.id.is_nil()
                         && target.id != self.id
                         && (target.kind != Resource::Realm || target.id == self.realm)
+                }
+                Details::Agent(activity) => {
+                    local(activity.delegator)
+                        && activity.agent.id != self.id
+                        && activity.valid(self.realm)
                 }
             }
     }
@@ -99,12 +112,32 @@ impl EventV1 {
             },
         })
     }
+
+    /// Administrative analytics receive the operation without its participants.
+    pub fn administrative_projection(
+        &self,
+    ) -> Option<analytics::Event<analytics::activity::Administrative>> {
+        let Details::Administrator { target, action, .. } = self.details else {
+            return None;
+        };
+        self.valid().then(|| analytics::Event {
+            realm: self.realm,
+            id: self.id,
+            day: (self.at / DAY) as u32,
+            kind: analytics::activity::Administrative {
+                action,
+                resource: target.kind,
+                succeeded: self.outcome == Outcome::Success,
+            },
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     Authentication,
     Administration,
+    Agent,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -132,10 +165,23 @@ impl Filter {
                 Some(action),
                 Some(target.id),
             ),
+            Details::Agent(activity) => (
+                Class::Agent,
+                Some(activity.delegator.user),
+                None,
+                Some(activity.permission.resource),
+            ),
+        };
+        // Agent activity is attributable to both the agent and its delegator.
+        let agent = match event.details {
+            Details::Agent(activity) => Some(activity.agent.id),
+            _ => None,
         };
         self.class.is_none_or(|value| value == class)
             && self.outcome.is_none_or(|value| value == event.outcome)
-            && self.actor.is_none_or(|value| Some(value) == actor)
+            && self
+                .actor
+                .is_none_or(|value| Some(value) == actor || Some(value) == agent)
             && self.action.is_none_or(|value| Some(value) == action)
             && self.target.is_none_or(|value| Some(value) == target)
     }
@@ -171,7 +217,12 @@ pub struct Journal {
     writer: RealmUser,
     reader: RealmUser,
     instance: Uuid,
+    custodian: Option<RealmUser>,
     retention: u64,
+    /// Oldest second that has never expired. Never moves back.
+    floor: u64,
+    holds: BTreeMap<Uuid, retention::Hold>,
+    revision: u64,
     observed: u64,
     sequence: u64,
     entries: BTreeMap<u64, EventV1>,
@@ -184,7 +235,7 @@ impl Journal {
             || writer.user.is_nil()
             || reader.user.is_nil()
             || writer == reader
-            || !(1..=90).contains(&days)
+            || !(1..=retention::MAX_DAYS).contains(&days)
         {
             return Err(Error::Invalid);
         }
@@ -192,7 +243,11 @@ impl Journal {
             writer,
             reader,
             instance: Uuid::new_v4(),
+            custodian: None,
             retention: u64::from(days) * DAY,
+            floor: 0,
+            holds: BTreeMap::new(),
+            revision: 0,
             observed: 0,
             sequence: 0,
             entries: BTreeMap::new(),
@@ -205,8 +260,10 @@ impl Journal {
             return Err(Error::Invalid);
         }
         self.observed = now;
+        self.floor = self.floor.max((now + 1).saturating_sub(self.retention));
+        let (floor, holds) = (self.floor, &self.holds);
         self.entries
-            .retain(|_, event| now - event.at < self.retention);
+            .retain(|_, event| event.at >= floor || holds.values().any(|h| h.covers(event)));
         Ok(())
     }
 
@@ -222,7 +279,7 @@ impl Journal {
             return Err(Error::Denied);
         }
         self.advance(now)?;
-        if !event.valid() || event.at > now || now - event.at >= self.retention {
+        if !event.valid() || event.at > now || event.at < self.floor {
             return Err(Error::Invalid);
         }
         if let Some(old) = self.entries.values().find(|row| row.id == event.id) {
@@ -270,7 +327,7 @@ impl Journal {
                 std::ops::Bound::Excluded(after),
                 std::ops::Bound::Included(through),
             ))
-            .filter(|(_, event)| filter.matches(**event));
+            .filter(|(_, event)| event.at >= self.floor && filter.matches(**event));
         let mut events = Vec::with_capacity(limit);
         let mut last = after;
         for (&position, &row) in rows.by_ref().take(limit) {

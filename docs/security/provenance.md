@@ -29,6 +29,15 @@ sources, changed metadata, missing evidence or incompatible cache formats
 block the report. Investigate failures before refreshing a trusted cache.
 Do not regenerate the lockfile to resolve a mismatch.
 
+Four crates that Wasmtime adds to the lockfile have incomplete publisher
+metadata. Three omit the repository, which the `wasmtime` crate declares for
+the same commit. `embedded-io` 0.4.0 has no commit reference. It is locked
+through an optional feature and `cargo tree --locked --target all -i embedded-io@0.4.0`
+shows that nothing compiles it. The checker holds one reviewed record per crate, pinned to the
+version and archive checksum. The report marks each with `reviewed_exception`
+and leaves an unknown commit null. Any other incomplete crate still blocks
+the report. Review the records again on each Wasmtime update.
+
 For local diagnosis with only the Linux dependency set cached, use
 
 ```sh
