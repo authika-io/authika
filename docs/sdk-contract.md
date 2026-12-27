@@ -78,5 +78,6 @@ python -B tests/admin_api.py
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a
 rotating issuer and the administration example, and compares their generated
 files. `tests/build-sdks.sh` prepares them. The SDK workflow runs this check
-against the commits in `tests/sdk.lock`. It does not cover the private Rust
-SDK, which CI cannot fetch. Run that one locally.
+against the commits in `tests/sdk.lock`. The Rust pin is for the
+[plugin SDK compatibility test](plugin-runtime.md). The Rust backend client
+runs its own repository tests outside this six-client integration suite.

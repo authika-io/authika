@@ -29,6 +29,7 @@ jobs:
       - name: Build the example plugin and run it in the sandbox
         run: |
           rustup target add wasm32-unknown-unknown
+          bash tests/plugin-sdk.sh
           cargo test --locked --manifest-path examples/plugins/redact/Cargo.toml
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path examples/plugins/redact/Cargo.toml
           cargo test --locked -p plugin-host --test host -- --ignored
