@@ -1,0 +1,284 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Authika demo administration API",
+    "version": "0.1.0",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "description": "Synthetic loopback contract. Pre-alpha, not a stable production API. Success bodies may gain fields in compatible versions."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8082"
+    }
+  ],
+  "paths": {
+    "/api": {
+      "post": {
+        "operationId": "manage",
+        "summary": "Run one operation on realm, user or client records",
+        "description": "The credential travels in the form body, so never log requests. Authorization is decided before input checks and lookup.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          }
+        },
+        "x-authika-operations": {
+          "read": {
+            "requires": [
+              "id"
+            ],
+            "idempotent": true,
+            "result": "Record"
+          },
+          "list": {
+            "requires": [],
+            "optional": [
+              "cursor",
+              "limit"
+            ],
+            "idempotent": true,
+            "result": "Page"
+          },
+          "create": {
+            "requires": [
+              "id",
+              "label"
+            ],
+            "idempotent": false,
+            "result": "Record"
+          },
+          "update": {
+            "requires": [
+              "id",
+              "label",
+              "version"
+            ],
+            "idempotent": false,
+            "result": "Record"
+          },
+          "disable": {
+            "requires": [
+              "id",
+              "version"
+            ],
+            "idempotent": false,
+            "result": "Record"
+          },
+          "enable": {
+            "requires": [
+              "id",
+              "version"
+            ],
+            "idempotent": false,
+            "result": "Record"
+          },
+          "delete": {
+            "requires": [
+              "id",
+              "version"
+            ],
+            "idempotent": false,
+            "result": "Deleted"
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The current record, a page of records, or null after deletion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Record"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Page"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Deleted"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported input",
+            "x-authika-error": "invalid"
+          },
+          "401": {
+            "description": "Unknown credential",
+            "x-authika-error": "unauthorized"
+          },
+          "403": {
+            "description": "Credential lacks access, or the realm is disabled",
+            "x-authika-error": "denied"
+          },
+          "404": {
+            "description": "No such record",
+            "x-authika-error": "not_found"
+          },
+          "409": {
+            "description": "Stale version, reserved ID or unmet deletion requirement",
+            "x-authika-error": "conflict"
+          },
+          "503": {
+            "description": "Directory unavailable or full",
+            "x-authika-error": "unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Command": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "credential",
+          "realm",
+          "kind",
+          "operation"
+        ],
+        "properties": {
+          "credential": {
+            "type": "string",
+            "writeOnly": true,
+            "maxLength": 128
+          },
+          "realm": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "realm",
+              "user",
+              "client"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "read",
+              "list",
+              "create",
+              "update",
+              "disable",
+              "enable",
+              "delete"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "description": "Return records with a greater ID. List only."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "List only."
+          }
+        }
+      },
+      "Record": {
+        "type": "object",
+        "required": [
+          "label",
+          "enabled",
+          "version"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        }
+      },
+      "Entry": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "enabled",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "description": "Cursor for the next page. Null on the last page."
+          }
+        }
+      },
+      "Deleted": {
+        "type": "null"
+      }
+    }
+  }
+}

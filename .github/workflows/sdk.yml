@@ -21,12 +21,13 @@ jobs:
           cargo test --locked -p iam-core --test hosted_login --test authenticators
           cargo test --locked -p authika-server --example broker --example webhooks
           python -B tests/flows.py
-          cargo build --locked --example oidc
+          cargo build --locked --example oidc --example admin
           issuer=target/debug/examples/oidc
           python -B tests/issuer_transition.py "$issuer" "$issuer"
           python -B tests/oidc_services.py "$issuer"
           python -B tests/oidc_signing.py "$issuer"
           python -B tests/oidc_discovery.py "$issuer"
+          python -B tests/admin_api.py
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"

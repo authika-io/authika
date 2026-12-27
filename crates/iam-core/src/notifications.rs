@@ -7,6 +7,12 @@ use std::{
 };
 use uuid::Uuid;
 
+pub mod delivery;
+pub mod http;
+pub mod providers;
+pub mod smtp;
+mod wire;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Template {
     NewDevice,
