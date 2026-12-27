@@ -3,7 +3,7 @@ use super::{
     authentication::{EffectivePolicy, Minimum, Presentation, Provider, RealmAuthentication},
     Binding, Catalog, Error, Flow, Outcome, Signals, State, Step, Ticket,
 };
-use crate::{notifications::Language, realm::RealmState};
+use crate::{branding::Applied, notifications::Language, realm::RealmState};
 use std::time::Instant;
 
 pub struct Branding<'a> {
@@ -84,6 +84,23 @@ impl Login {
         self.flow.apply(binding, ticket, outcome)
     }
 
+    /// Apply a published theme. Every prompt and security notice comes from the
+    /// same renderer. The generated style needs a matching CSP hash or nonce.
+    pub fn render_branded(
+        &mut self,
+        auth: &RealmAuthentication,
+        state: RealmState,
+        catalog: &Catalog,
+        binding: Binding,
+        applied: Applied,
+    ) -> Result<String, Error> {
+        let logo = applied.logo.map_or(String::new(), |id| {
+            format!(r#"<img src="{}" alt="" height="48">"#, id.path())
+        });
+        let style = format!("<style>{}</style>", applied.theme.css());
+        self.page(auth, state, catalog, binding, &style, &logo)
+    }
+
     /// Render text only, with no executable markup, identifiers or proof material.
     pub fn render(
         &mut self,
@@ -91,6 +108,18 @@ impl Login {
         state: RealmState,
         catalog: &Catalog,
         binding: Binding,
+    ) -> Result<String, Error> {
+        self.page(auth, state, catalog, binding, "", "")
+    }
+
+    fn page(
+        &mut self,
+        auth: &RealmAuthentication,
+        state: RealmState,
+        catalog: &Catalog,
+        binding: Binding,
+        style: &str,
+        logo: &str,
     ) -> Result<String, Error> {
         if self.policy != auth.effective(state, catalog)? {
             return Err(Error::Rejected);
@@ -134,7 +163,7 @@ impl Login {
             String::new()
         };
         Ok(format!(
-            r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · {}</title></head><body><main class="{layout}"><h1>{title} · {}</h1>{notice}<p role="status">{prompt} {provider}</p></main></body></html>"#,
+            r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · {}</title>{style}</head><body><main class="{layout}">{logo}<h1>{title} · {}</h1>{notice}<p role="status">{prompt} {provider}</p></main></body></html>"#,
             self.name, self.name
         ))
     }

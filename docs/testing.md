@@ -11,6 +11,7 @@ all tests.
 | Example | `cargo test --locked -p authika-server --example oidc` | Local protocol state and deadlines |
 | Contracts | `python3 tests/flows.py` and `python3 tests/migration.py` | Synthetic transaction and migration decisions |
 | Interoperability | [OIDC client exercise](oidc-demo.md) | Independent client and live loopback example |
+| Mail transport | `bash tests/mailpit.sh` | Disposable Mailpit servers, TLS, authentication and failures |
 | PostgreSQL | `bash tests/postgres/recovery.sh` | Disposable Docker restore and schema constraints |
 
 Keep the ordinary workspace tests, formatting and strict Clippy checks in

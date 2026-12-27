@@ -13,6 +13,7 @@ iam-core = { path = "../../crates/iam-core" }
 
 [dev-dependencies]
 tower.workspace = true
+tokio = { workspace = true, features = ["io-util", "time"] }
 oxide-auth = "0.6.1"
 jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 rand = "0.10"
@@ -37,4 +38,12 @@ test = true
 
 [[example]]
 name = "migration"
+test = true
+
+[[example]]
+name = "dashboard"
+test = true
+
+[[example]]
+name = "status"
 test = true
