@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Stay on the long-term support line. Changing it needs a review of the
+      # provenance exceptions and docs/plugin-runtime.md.
+      - dependency-name: wasmtime
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -8,6 +8,7 @@ use crate::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
+pub mod client;
 mod dn;
 pub use dn::Dn;
 
@@ -147,7 +148,7 @@ impl Config {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
     Tls12,
     Tls13,
