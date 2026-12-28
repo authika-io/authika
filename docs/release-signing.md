@@ -47,8 +47,23 @@ cannot publish. A maintainer must review and publish the draft by hand.
    prerelease. It refuses a version that already has a tag or release.
 
 Run `python3 -B tests/bundle.py` for missing, failed, stale and foreign runs,
-altered or swapped binaries, partial evidence and a changed bundle. The workflow
-itself has not run yet, because GitHub starts it only from main.
+altered or swapped binaries, partial evidence and a changed bundle.
+
+### Trial run on 2026-12-28
+
+The [trial](https://github.com/authika-io/authika/actions/runs/52192756823) ran on main at
+`d65e5d7a53f627cdb2ed74a911ef50b314430efd` with version 0.1.0 and
+[this build](https://github.com/authika-io/authika/actions/runs/52190812757).
+
+- Every required workflow had passed at that commit.
+- The second job waited until the owner, the only required reviewer, approved it.
+- The result was an unpublished draft prerelease with seven files and no tag.
+- The files were then downloaded from the draft, and `tools/release/bundle.py
+  verify` passed for both architectures.
+
+The files are unsigned and the draft is not a release. The workflow refuses a
+version that already has a draft, so delete this one before using 0.1.0 again.
+The refusal paths were tested with fixtures, not with live failing runs.
 
 ## Offline detached signature exercise (#53)
 

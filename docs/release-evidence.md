@@ -1,6 +1,6 @@
 # Foundations and release evidence status
 
-Checked on 2026-12-27. This page tracks the open M0 issues and the evidence issues
+Checked on 2026-12-27, with the M0 rows updated on 2026-12-28. This page tracks the open M0 issues and the evidence issues
 of M6. #289, #290, #294, #300 and #305 closed that day. "Built" means code
 or documentation exists with a repeatable check. It never means approved. The
 [release record](security/release-review.md) stays blocked.
@@ -11,17 +11,17 @@ This table covers the M0 issues open on 2026-12-27.
 
 | Issue | Built | Needed before closing |
 |---|---|---|
-| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Closing #64 |
+| #2 CI and supply chain | [Policy check](security/supply-chain.md), both architectures, audits, [signing plan](release-signing.md) with a proposed tool | Merge review |
 | #3 ADRs and threat model | ADRs accepted on 2026-12-27, [threat model](security/threat-model.md) and a checked [negative-test matrix](security/controls.md) | None, closed on 2026-12-27 |
 | #4 Community launch | [Roadmap](../ROADMAP.md), [onboarding](../CONTRIBUTING.md), discussions and private reporting enabled | #60 and a contact test with a person who is not a maintainer |
 | #5 Funding | [Eligibility, costs, budget and drafts](../FUNDING.md) with checked links, no applications | None, closed on 2026-12-27 |
-| #50 Dependency updates | Weekly proposals for five ecosystems, reviewed by the owner, and locked commands enforced by a test. [Main stays unprotected before version 1](security/supply-chain.md) by owner decision. | Merge review |
+| #50 Dependency updates | Weekly proposals for five ecosystems, reviewed by the owner, and locked commands enforced by a test. [Main stays unprotected before version 1](security/supply-chain.md) by owner decision. | None, closed on 2026-12-27 |
 | #56 Decision records | ADRs 0001 to 0004, each with reviewer, date and decision | None, closed on 2026-12-27 |
 | #60 Governance | [Named owner, limits, decision process and conduct contact](../GOVERNANCE.md) | A test of the contact channels |
-| #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md). Pages is enabled. | A successful run of the publishing workflow |
+| #61 Documentation site | Versioned build, link tests and a [manual publishing workflow](site.md). [Published from main](https://github.com/authika-io/authika/actions/runs/52172772682). | None, closed on 2026-12-27 |
 | #62 Name and logo | [Research, open risks and owner decision](brand-review.md) to keep the name until legal advice | None, closed on 2026-12-27 |
 | #63 Funding comparison | [Eight programs compared](../FUNDING.md) on 2026-12-27 | None, closed on 2026-12-27 |
-| #64 Release automation | [Draft workflow](release-signing.md) with an approval gate and bundle checks | A protected `release` environment and one trial run from main |
+| #64 Release automation | [Draft workflow](release-signing.md) with an approval gate and bundle checks. The [trial run](https://github.com/authika-io/authika/actions/runs/52192756823) waited for the owner and created a draft. | Merge review |
 
 ## Security evidence
 
