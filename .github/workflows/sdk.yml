@@ -30,6 +30,9 @@ jobs:
           python -B tests/oidc_abuse.py "$issuer"
           python -B tests/oidc_profile.py "$issuer"
           python -B tests/admin_api.py
+          # Starts its own PostgreSQL from the programs in the runner image.
+          cargo build --locked -p authika-server
+          python -B tests/sign_in.py
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"
