@@ -19,6 +19,7 @@ need a human review before they hold real identities.
 | `session_grants` and `refresh_tokens` callback, scope and token digests | Bind tokens to one client session | Sign-in service, privacy operators without digests and nonce | Removed with the session |
 | `user_contacts` address and language | Send [notices and reset links](email-delivery.md) | Sign-in service, email worker, privacy operators, the mail provider when a message is sent | Until account erasure |
 | `email_messages` template, state, times and proof digest | Send each message once and check reset links | Sign-in service, email worker, privacy operators without the digest | Expiry plus `session_days` |
+| `legacy_links` old issuer, subject and proof digest | Recognize an account that [moved here](first-login.md) | Sign-in service, privacy operators without the digest | Until account erasure |
 | `privacy_erasures` | Track a request and its deadline | Privacy operators | Removed with the account |
 | `privacy_schedulers` operator IDs | Name who runs scheduled deletion in a realm | Privacy operators | Until revoked |
 | `privacy_holds` user and operator IDs | Show who stopped or resumed deletion | Holds operators | Kept. Set a period in legal review |
@@ -48,7 +49,7 @@ exists. Otherwise it includes the destination ID, verification state, revision,
 password length requirement and proof issue time. Explicit fields exclude
 password hashes, token digests, nonces and proof digests. The `password`,
 `browsers` and `grants` fields describe sign-in state. `contact` and `messages`
-hold the email address and what was sent. The registration setting is realm policy.
+hold the email address and what was sent. `source` is the link to an old system. The registration setting is realm policy.
 Review each schema change before adding new fields. The export omits holds,
 because disclosure can harm an investigation. Tell the requester if policy
 allows. Verify the subject's identity before delivery and never log the document.

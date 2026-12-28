@@ -7,7 +7,10 @@ mod page;
 mod recovery;
 mod token;
 
-use crate::config::SignInSettings;
+use crate::{
+    config::SignInSettings,
+    legacy::{self, Source},
+};
 use axum::{
     extract::{Path, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
@@ -38,6 +41,7 @@ pub struct Issuer {
     origin: String,
     secure: bool,
     keys: HashMap<String, KeyRing>,
+    sources: HashMap<String, Source>,
 }
 
 type Service = Arc<Issuer>;
@@ -64,6 +68,10 @@ impl Realm {
 
     fn issuer(&self) -> String {
         format!("{}{}", self.service.origin, self.path())
+    }
+
+    fn source(&self) -> Option<&Source> {
+        self.service.sources.get(&*self.slug)
     }
 
     fn keys(&self) -> Option<&KeyRing> {
@@ -233,16 +241,22 @@ async fn keys(Extension(realm): Extension<Realm>) -> Response {
     }
 }
 
-pub fn routes(settings: SignInSettings) -> Result<Router, &'static str> {
+pub fn routes(settings: SignInSettings) -> Result<Router, String> {
     let options = settings
         .database_url
         .parse()
         .map_err(|_| "AUTHIKA_DATABASE_URL is not usable")?;
+    let rings = load_keys(&settings.keys)?;
+    let sources = match &settings.sources {
+        Some(file) => legacy::load(file, |realm| rings.contains_key(realm))?,
+        None => HashMap::new(),
+    };
     let service = Arc::new(Issuer {
         repository: RealmRepository::connect_lazy(options),
         secure: settings.origin.starts_with("https://"),
         origin: settings.origin,
-        keys: load_keys(&settings.keys)?,
+        keys: rings,
+        sources,
     });
     let open = Router::new()
         .route("/.well-known/openid-configuration", get(discover))

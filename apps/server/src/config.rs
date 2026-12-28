@@ -13,6 +13,8 @@ pub struct SignInSettings {
     pub origin: String,
     pub keys: PathBuf,
     pub database_url: String,
+    /// Old identity systems whose accounts move at their first sign-in.
+    pub sources: Option<PathBuf>,
 }
 
 /// For the separate email worker. The file holds the provider credentials.
@@ -71,6 +73,13 @@ impl Config {
             env::var_os("AUTHIKA_SIGNING_KEYS"),
             config.database_url.as_deref(),
         )?;
+        if let Some(file) = env::var_os("AUTHIKA_LEGACY_FILE") {
+            config
+                .sign_in
+                .as_mut()
+                .ok_or("AUTHIKA_LEGACY_FILE needs the sign-in service")?
+                .sources = Some(file.into());
+        }
         Ok(config)
     }
 
@@ -110,6 +119,7 @@ fn sign_in(
         origin: validate_origin(origin)?,
         keys,
         database_url,
+        sources: None,
     }))
 }
 

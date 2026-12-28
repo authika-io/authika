@@ -209,7 +209,7 @@ class Balancer:
 
 
 class Cluster:
-    def __init__(self, replicas=3, delay=0.0, profile=None):
+    def __init__(self, replicas=3, delay=0.0, profile=None, cache=True):
         self.binary = ROOT / "target" / (profile or os.environ.get("REHEARSAL_PROFILE", "debug")) / "examples/replica"
         if replicas and not self.binary.is_file():
             raise RuntimeError("Build it first: cargo build --locked -p authika-server --example replica")
@@ -225,7 +225,8 @@ class Cluster:
             self._certificates()
             self._databases()
             self.cache_port = free_port()
-            self.start_cache()
+            if cache:
+                self.start_cache()
             self.endpoint = Endpoint(self.databases["a"][0], delay)
             with ThreadPoolExecutor(max(replicas, 1)) as pool:
                 self.replicas = list(pool.map(lambda i: Replica(self, f"node-{i}"), range(replicas)))

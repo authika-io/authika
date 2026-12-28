@@ -60,6 +60,20 @@ impl PoolLimits {
             .max_connections(self.slots)
             .acquire_timeout(self.deadline)
             .test_before_acquire(true)
+            // A standby can lag behind a revocation, so no query may reach one.
+            // A server only leaves recovery while it runs, never enters it, so
+            // one check per connection is enough. A failed one is closed.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    let standby: bool = sqlx::query_scalar("SELECT pg_is_in_recovery()")
+                        .fetch_one(connection)
+                        .await?;
+                    if standby {
+                        return Err(sqlx::Error::PoolClosed);
+                    }
+                    Ok(())
+                })
+            })
     }
 }
 

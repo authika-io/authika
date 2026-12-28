@@ -2,9 +2,10 @@
 use super::{
     encode,
     form::{self, outage, Fields},
-    page::{self, Notice},
+    page::{self, Notice, Reset},
     split, unavailable, Realm,
 };
+use crate::provision::{screen, MINIMUM};
 use axum::{
     extract::Request,
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -16,6 +17,7 @@ use iam_core::{
     form_binding,
     postgres::{
         clients::PublicClient,
+        first_login::Entry,
         grants::S256,
         sign_in::{CodeRequest, Scope},
     },
@@ -333,8 +335,29 @@ async fn submit(realm: Realm, request: Request) -> Result<Response, Response> {
     let login = if login.contains('\0') { "" } else { login };
     let password = password.unwrap_or_default().to_owned();
     let service = realm.sign_in();
-    let Some(proof) = split(service.authenticate(login, password).await)? else {
-        return Ok(again(Notice::Refused));
+    let entered = match realm.source() {
+        None => service
+            .authenticate(login, password)
+            .await
+            .map(Entry::SignedIn),
+        Some(source) => {
+            let check = source.check(service.realm()).ok_or_else(unavailable)?;
+            let source = (check, source.client());
+            service
+                .authenticate_or_move(login, password, MINIMUM, screen, source)
+                .await
+        }
+    };
+    let proof = match split(entered)? {
+        Some(Entry::SignedIn(proof)) => proof,
+        // Only someone who just proved the old password gets here.
+        Some(Entry::ChooseNew(secret)) => {
+            let secret = encode(secret.into_bytes());
+            return Ok(bound(&realm, &headers, |proof| {
+                page::reset(&realm, &secret, proof, Reset::Weak)
+            }));
+        }
+        None => return Ok(again(Notice::Refused)),
     };
     let previous = realm.browser(&headers);
     let Some(browser) = split(service.open_browser(proof, previous.as_deref()).await)? else {

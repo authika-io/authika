@@ -59,6 +59,26 @@ pub struct Authenticated {
     revision: i64,
 }
 
+impl Authenticated {
+    /// For a password that the same transaction stored for the first time.
+    pub(super) fn first(realm: Uuid, user: Uuid) -> Self {
+        Self {
+            realm,
+            user,
+            revision: 0,
+        }
+    }
+}
+
+/// The attempt that a login name paid for: its bucket and that bucket's window.
+pub(super) struct Charge(i32, i64);
+
+pub(super) enum Checked {
+    Correct(Authenticated),
+    /// None when the budget was spent.
+    Wrong(Option<Charge>),
+}
+
 /// A live browser session.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Browser {
@@ -136,7 +156,7 @@ pub(super) fn bucket(scope: RealmScope, login: &str) -> i32 {
 }
 
 /// Argon2id holds tens of MiB and a CPU core. Wait briefly, then shed.
-async fn worker<T: Send + 'static>(
+pub(super) async fn worker<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Failure> {
     let permit = tokio::time::timeout(QUEUE, WORKERS.acquire())
@@ -289,6 +309,13 @@ impl SignIn<'_> {
         login: &str,
         password: String,
     ) -> Result<Authenticated, Failure> {
+        match self.check(login, password).await? {
+            Checked::Correct(proof) => Ok(proof),
+            Checked::Wrong(_) => Err(Failure::Denied),
+        }
+    }
+
+    pub(super) async fn check(&self, login: &str, password: String) -> Result<Checked, Failure> {
         let (realm, bucket) = (self.scope.0, bucket(self.scope, login));
         // Charge before checking, so that a cancelled request still counts.
         let window: Option<i64> = sqlx::query_scalar(
@@ -333,7 +360,10 @@ impl SignIn<'_> {
             Some((user, revision, credential.storage().ok()?))
         })
         .await?;
-        let (user, revision, hashes) = checked.ok_or(Failure::Denied)?;
+        let charge = window.map(|window| Charge(bucket, window));
+        let Some((user, revision, hashes)) = checked else {
+            return Ok(Checked::Wrong(charge));
+        };
         // Keep an upgraded verifier unless the password changed meanwhile.
         let kept = sqlx::query(
             "UPDATE user_passwords SET hashes=$4 WHERE realm_id=$1 AND user_id=$2 AND revision=$3",
@@ -348,22 +378,29 @@ impl SignIn<'_> {
         if kept.rows_affected() != 1 {
             return Err(Failure::Denied);
         }
-        // Return only this attempt, and only to the window that it was taken from.
+        if let Some(charge) = charge {
+            self.refund(charge).await?;
+        }
+        Ok(Checked::Correct(Authenticated {
+            realm: self.scope.0,
+            user,
+            revision,
+        }))
+    }
+
+    /// Return only this attempt, and only to the window that it was taken from.
+    pub(super) async fn refund(&self, charge: Charge) -> Result<(), Failure> {
         sqlx::query(
             "UPDATE sign_in_budgets SET attempts=attempts-1 WHERE realm_id=$1 AND bucket=$2
              AND attempts>0 AND (extract(epoch FROM opened_at)*1000000)::bigint=$3",
         )
-        .bind(realm)
-        .bind(bucket)
-        .bind(window)
+        .bind(self.scope.0)
+        .bind(charge.0)
+        .bind(charge.1)
         .execute(&self.repository.pool)
         .await
         .map_err(unavailable)?;
-        Ok(Authenticated {
-            realm: self.scope.0,
-            user,
-            revision,
-        })
+        Ok(())
     }
 
     /// Find an active account for an operator. Never expose this to visitors.
@@ -927,6 +964,9 @@ mod tests {
     use sqlx::postgres::PgConnectOptions;
 
     const URI: &str = "https://app.example.test/return";
+    /// Unoptimized password checks of several tests would exhaust the workers.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     const PASSWORD: &str = "synthetic credential alpha";
     const OTHER: &str = "synthetic credential beta";
     // RFC 7636 Appendix B
@@ -1047,6 +1087,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn complete_flow_and_token_lifecycle() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, web) = (f.on(), f.scope.public("web"));
         let browser = f.browser().await;
@@ -1117,6 +1158,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn codes_work_once_and_only_for_their_request() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, browser) = (f.on(), f.browser().await);
         let (web, other) = (f.scope.public("web"), f.scope.public("other"));
@@ -1183,6 +1225,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn failures_are_uniform_and_budgeted() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let on = f.on();
         let attempt =
@@ -1219,6 +1262,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn password_proofs_stay_in_their_realm() {
+        let _turn = TURN.lock().await;
         let (east, west) = (Fixture::new().await, Fixture::new().await);
         // The same user ID and password revision in both realms.
         let twin = west.scope.subject(east.user.user);
@@ -1244,6 +1288,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn account_changes_end_browsers_and_clients() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let on = f.on();
         let open = async || {
@@ -1310,6 +1355,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn database_clock_ends_idle_and_old_sessions() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, web) = (f.on(), f.scope.public("web"));
         // The guards forbid changing a lifetime, so switch them off to do it.

@@ -51,7 +51,7 @@ class Stack:
 
     def __init__(self):
         self.work = Path(tempfile.mkdtemp(prefix="authika-sign-in-"))
-        self.child = None
+        self.child, self.extra = None, {}
         self.port, self.database = free_port(), free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
         self.programs = postgres_bin()
@@ -132,7 +132,7 @@ class Stack:
         self.log = open(self.work / "server.log", "ab")
         self.child = subprocess.Popen([SERVER], stdin=subprocess.DEVNULL, stderr=self.log, env=self.settings() | {
             "AUTHIKA_BIND": f"127.0.0.1:{self.port}", "AUTHIKA_PUBLIC_URL": self.origin,
-            "AUTHIKA_SIGNING_KEYS": str(self.work / "keys"), "AUTHIKA_DRAIN_SECONDS": "0"})
+            "AUTHIKA_SIGNING_KEYS": str(self.work / "keys"), "AUTHIKA_DRAIN_SECONDS": "0"} | self.extra)
         wait(lambda: self.alive(), 10, "server")
 
     def alive(self):

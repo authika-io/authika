@@ -1,19 +1,20 @@
 # Create accounts at first login (#197 and #198)
 
-This synthetic exercise checks a submitted password with one legacy service and
+The sign-in service has its own version of this, see
+[first sign-in](first-login.md). This synthetic exercise checks a submitted password with one legacy service and
 then creates the local account. **It needs a dedicated security review before
 any use.** The maintainer chose this check over a redirect to the legacy issuer, which
 would never show the password to Authika. It is the only exception to the
 [compatibility contract](migration-compatibility.md)'s rule against forwarded
-passwords, and reviewers must weigh that exposure. No HTTP transport is included,
-and nothing in the server or the hosted login exercise calls it.
+passwords, and reviewers must weigh that exposure. The server uses the password
+check below with its own Keycloak transport, but not `Migrations::first_login`.
 
 ## Password check
 
 `legacy_password::Validator` sends one attempt through a caller-supplied transport.
 
-- The endpoint is one fixed path on the issuer's own HTTPS origin, limited to
-  `.test` names. Changing it requires a new verifier ID and a new approval.
+- The endpoint is one fixed path on the issuer's own HTTPS origin. In this
+  exercise it is limited to `.test` names. Changing it requires a new verifier ID and a new approval.
 - The realm's shared limiter admits each attempt first. A fixed number of
   checks can run at once. Add a [per-source failure budget](authentication-rate-limits.md)
   before exposing any login form.

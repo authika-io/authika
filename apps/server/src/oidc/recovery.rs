@@ -1,4 +1,5 @@
-//! Password reset by email. The pages exist only in realms with a sender.
+//! Password reset by email, and a new password after a move from an old system.
+//! Only realms with a sender offer to send a link.
 //! No answer or status tells a visitor whether an account exists.
 use super::{
     authorize::{bound, either, genuine},
@@ -51,14 +52,18 @@ fn token(fields: &Fields) -> Option<(&str, Vec<u8>)> {
     Some((text, decode(text)?))
 }
 
+async fn ended(realm: &Realm) -> Result<Response, Response> {
+    let recovery = realm.sign_in().email_enabled().await.map_err(outage)?;
+    Ok(page::link_ended(realm, recovery))
+}
+
 /// Opening a link changes nothing, because mail scanners do it too.
 async fn show(realm: Realm, headers: HeaderMap, fields: Fields) -> Result<Response, Response> {
-    available(&realm).await?;
     let Some((text, secret)) = token(&fields) else {
-        return Ok(page::link_ended(&realm));
+        return ended(&realm).await;
     };
     if split(realm.sign_in().reset_link(&secret).await)?.is_none() {
-        return Ok(page::link_ended(&realm));
+        return ended(&realm).await;
     }
     Ok(bound(&realm, &headers, |proof| {
         page::reset(&realm, text, proof, Reset::Ask)
@@ -72,13 +77,12 @@ pub async fn open(Extension(realm): Extension<Realm>, request: Request) -> Respo
 
 async fn replace(realm: Realm, request: Request) -> Result<Response, Response> {
     let (headers, form) = form::read(request).await?;
-    available(&realm).await?;
     let Some((text, secret)) = token(&form) else {
-        return Ok(page::link_ended(&realm));
+        return ended(&realm).await;
     };
     let service = realm.sign_in();
     let Some((_, login)) = split(service.reset_link(&secret).await)? else {
-        return Ok(page::link_ended(&realm));
+        return ended(&realm).await;
     };
     let again = |reason| {
         bound(&realm, &headers, |proof| {

@@ -9,6 +9,9 @@ Session checks and readiness also bound the query and discard a connection
 that goes silent. Other repository calls do not yet. After a network partition
 they can hold a slot until TCP gives up.
 
+A new connection is closed if it reached a standby, because a standby can lag
+behind a revocation. Callers then see the database as unavailable.
+
 Budget each repository pool separately across all replicas, including rollout
 overlap. Reserve capacity for readiness (one additional slot per configured
 probe pool), maintenance and other services. Share the repository instead

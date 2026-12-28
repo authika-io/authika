@@ -1,5 +1,6 @@
 //! Loads one mail account from the JSON file named by AUTHIKA_EMAIL_FILE.
 //! Errors name a field but never include its value.
+use crate::settings::Fields;
 use iam_core::notifications::{
     delivery::{Address, Route, Secret},
     http::Https,
@@ -8,82 +9,18 @@ use iam_core::notifications::{
     Denied, Provider,
 };
 use iam_core::postgres::email::Recipient;
-use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
-const LARGEST: u64 = 64 * 1024;
+const FILE: &str = "AUTHIKA_EMAIL_FILE";
+
+fn invalid(name: &str) -> String {
+    crate::settings::invalid(FILE, name)
+}
 
 pub enum Channel {
     Smtp(Arc<Server>),
     Api(Arc<dyn Service>, Trust),
-}
-
-/// Fields that were not read yet.
-struct Fields(Map<String, Value>);
-
-impl Fields {
-    fn optional(&mut self, name: &str) -> Result<Option<String>, String> {
-        match self.0.remove(name) {
-            None => Ok(None),
-            Some(Value::String(value)) if !value.is_empty() => Ok(Some(value)),
-            Some(_) => Err(format!("AUTHIKA_EMAIL_FILE: {name} must be a text value")),
-        }
-    }
-
-    fn text(&mut self, name: &str) -> Result<String, String> {
-        self.optional(name)?
-            .ok_or_else(|| format!("AUTHIKA_EMAIL_FILE: {name} is missing"))
-    }
-
-    fn secret(&mut self, name: &str) -> Result<Secret, String> {
-        Secret::new(&self.text(name)?).map_err(|_| invalid(name))
-    }
-
-    fn number<T: TryFrom<u64>>(&mut self, name: &str) -> Result<T, String> {
-        self.0
-            .remove(name)
-            .and_then(|value| value.as_u64())
-            .filter(|value| *value > 0)
-            .and_then(|value| T::try_from(value).ok())
-            .ok_or_else(|| invalid(name))
-    }
-
-    /// The choice must be explicit, because it decides where personal data goes.
-    fn choice<T>(
-        &mut self,
-        name: &str,
-        known: impl IntoIterator<Item = (&'static str, T)>,
-    ) -> Result<T, String> {
-        let value = self.text(name)?;
-        known
-            .into_iter()
-            .find(|(option, _)| *option == value)
-            .map(|(_, choice)| choice)
-            .ok_or_else(|| invalid(name))
-    }
-
-    /// A file next to the settings, so that keys and certificates stay in PEM.
-    fn file(&mut self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        self.optional(name)?
-            .map(|path| read(Path::new(&path)).ok_or_else(|| invalid(name)))
-            .transpose()
-    }
-}
-
-fn invalid(name: &str) -> String {
-    format!("AUTHIKA_EMAIL_FILE: {name} is not valid")
-}
-
-fn read(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-    if !path.is_absolute() {
-        return None;
-    }
-    let mut content = Vec::new();
-    let file = std::fs::File::open(path).ok()?;
-    file.take(LARGEST + 1).read_to_end(&mut content).ok()?;
-    (content.len() as u64 <= LARGEST).then_some(content)
 }
 
 fn smtp(fields: &mut Fields, trust: Option<Trust>) -> Result<Server, String> {
@@ -267,23 +204,12 @@ fn service(name: &str, fields: &mut Fields) -> Result<Arc<dyn Service>, String> 
 
 impl Channel {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let content = read(path).ok_or(
-            "AUTHIKA_EMAIL_FILE must be the absolute path of a readable file of at most 64 KiB",
-        )?;
-        Self::parse(&content)
+        Self::read(Fields::load(FILE, path)?)
     }
 
-    fn parse(content: &[u8]) -> Result<Self, String> {
-        // The parser's own message could quote a credential.
-        let Ok(Value::Object(fields)) = serde_json::from_slice(content) else {
-            return Err("AUTHIKA_EMAIL_FILE must contain one JSON object".into());
-        };
-        let mut fields = Fields(fields);
+    fn read(mut fields: Fields) -> Result<Self, String> {
         let name = fields.text("provider")?;
-        let trust = fields
-            .file("ca_file")?
-            .map(|text| Trust::pem(&text).map_err(|_| invalid("ca_file")))
-            .transpose()?;
+        let trust = fields.trust()?;
         let channel = if name == "smtp" {
             let server = Arc::new(smtp(&mut fields, trust)?);
             // Fail now rather than on the first message.
@@ -302,13 +228,7 @@ impl Channel {
             };
             Self::Api(service, trust)
         };
-        // A misspelled option must not be ignored. Its name could be a
-        // misplaced credential, so do not repeat it.
-        if !fields.0.is_empty() {
-            return Err(
-                "AUTHIKA_EMAIL_FILE contains a field that this provider does not use".into(),
-            );
-        }
+        fields.finish()?;
         Ok(channel)
     }
 
@@ -347,7 +267,7 @@ impl iam_core::notifications::delivery::Directory for Nobody {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     /// A throwaway authority, so that no test needs a system trust store.
     fn load(mut value: Value) -> Result<Channel, String> {
@@ -355,7 +275,7 @@ mod tests {
         if value["security"] != "local" {
             value["ca_file"] = ca.into();
         }
-        Channel::parse(value.to_string().as_bytes())
+        Channel::read(Fields::parse(FILE, value.to_string().as_bytes())?)
     }
 
     fn error(value: Value) -> String {
@@ -451,7 +371,7 @@ mod tests {
             );
         }
         for text in ["", "[]", "{\"key\": synthetic-private}"] {
-            let error = Channel::parse(text.as_bytes()).err().unwrap();
+            let error = Fields::parse(FILE, text.as_bytes()).err().unwrap();
             assert!(!error.contains("synthetic"));
         }
         assert!(Channel::load(Path::new("relative.json")).is_err());

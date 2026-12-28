@@ -1,6 +1,6 @@
 //! Personal data export, erasure and retention for one realm.
 //! The caller authenticates the operator and verifies their duties. Needs
-//! migrations 0005 to 0008.
+//! migrations 0005 to 0009.
 use super::{RealmRepository, RealmScope};
 use crate::organization::RealmUser;
 use sqlx::{Postgres, Transaction};
@@ -92,14 +92,16 @@ async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<bool, Pri
              (confrelid='users'::regclass
               AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass,
                                    'user_passwords'::regclass,'browser_sessions'::regclass,
-                                   'user_contacts'::regclass,'email_messages'::regclass)
+                                   'user_contacts'::regclass,'email_messages'::regclass,
+                                   'legacy_links'::regclass)
               AND conrelid IS DISTINCT FROM demo.id)
              OR (confrelid='auth_sessions'::regclass
                  AND conrelid NOT IN ('session_grants'::regclass,'refresh_tokens'::regclass))
              OR (confrelid='browser_sessions'::regclass AND conrelid<>'session_grants'::regclass)
              OR confrelid IN ('privacy_erasures'::regclass,'user_passwords'::regclass,
                               'session_grants'::regclass,'refresh_tokens'::regclass,
-                              'user_contacts'::regclass,'email_messages'::regclass,demo.id)
+                              'user_contacts'::regclass,'email_messages'::regclass,
+                              'legacy_links'::regclass,demo.id)
            )
          ) FROM demo",
     )
@@ -251,6 +253,9 @@ impl RealmRepository {
                 'contact', (SELECT jsonb_build_object('address',c.address,'language',c.language,
                     'confirmed_at',c.confirmed_at) FROM user_contacts c
                     WHERE c.realm_id=u.realm_id AND c.user_id=u.id),
+                'source', (SELECT jsonb_build_object('issuer',l.issuer,'subject',l.subject,
+                    'linked_at',l.linked_at) FROM legacy_links l
+                    WHERE l.realm_id=u.realm_id AND l.user_id=u.id),
                 'messages', coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'template',m.template,'state',m.state,'attempts',m.attempts,'created_at',m.created_at)
                     ORDER BY m.created_at, m.message_id)
@@ -759,6 +764,7 @@ mod tests {
                 "SELECT (SELECT count(*) FROM user_passwords WHERE realm_id=$1)
                       + (SELECT count(*) FROM browser_sessions WHERE realm_id=$1)
                       + (SELECT count(*) FROM user_contacts WHERE realm_id=$1)
+                      + (SELECT count(*) FROM legacy_links WHERE realm_id=$1)
                       + (SELECT count(*) FROM email_messages WHERE realm_id=$1)
                       + (SELECT count(*) FROM session_grants WHERE realm_id=$1)
                       + (SELECT count(*) FROM refresh_tokens WHERE realm_id=$1)",
@@ -849,6 +855,9 @@ mod tests {
                  SELECT $1,decode(repeat('ab',32),'hex'),$3 WHERE $2<>$3",
                 "INSERT INTO user_contacts(realm_id,user_id,destination,address,language)
                  VALUES ($1,$2,$3,'subject@example.test','en')",
+                "INSERT INTO legacy_links(realm_id,issuer,subject,user_id,proof_digest,proof_until)
+                 SELECT $1,'https://old.example.test/realms/a','source-1',$2,
+                   decode(repeat('ab',32),'hex'),now() WHERE $2<>$3",
                 "INSERT INTO email_messages(realm_id,message_id,user_id,destination,template,
                    created_at,expires_at,proof_digest,proof_until)
                  SELECT $1,$3,$2,$3,'password_reset',t,t+interval '15 minutes',
@@ -1115,6 +1124,7 @@ mod tests {
         assert_eq!(document["password"]["minimum"], 15);
         assert_eq!(document["browsers"].as_array().unwrap().len(), 1);
         assert_eq!(document["grants"][0]["scope"], "openid");
+        assert_eq!(document["source"]["subject"], "source-1");
         assert_eq!(document["contact"]["address"], "subject@example.test");
         assert_eq!(document["messages"][0]["template"], "password_reset");
         if with_profiles() {
@@ -1317,7 +1327,7 @@ mod tests {
         );
         assert_eq!(f.count(scope).await, (0, 0));
         assert_eq!(f.sign_in_rows(scope).await, 0);
-        assert_eq!(f.sign_in_rows(f.other).await, 6);
+        assert_eq!(f.sign_in_rows(f.other).await, 7);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);
@@ -1397,11 +1407,11 @@ mod tests {
         }
 
         // An old browser session stays only while a client session refers to it.
-        assert_eq!(f.sign_in_rows(scope).await, 6);
+        assert_eq!(f.sign_in_rows(scope).await, 7);
         f.sql("DELETE FROM session_grants WHERE realm_id=$1 AND $2 IS NOT NULL")
             .await;
         repo.enforce_retention(scope, 10).await.unwrap();
-        assert_eq!(f.sign_in_rows(scope).await, 4);
+        assert_eq!(f.sign_in_rows(scope).await, 5);
 
         // Simulate a restore that predates an erasure recorded elsewhere.
         assert_eq!(
@@ -1410,7 +1420,7 @@ mod tests {
         );
         assert_eq!(f.count(scope).await, (0, 0));
         assert_eq!(f.sign_in_rows(scope).await, 0);
-        assert_eq!(f.sign_in_rows(f.other).await, 6);
+        assert_eq!(f.sign_in_rows(f.other).await, 7);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);

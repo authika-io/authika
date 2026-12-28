@@ -19,7 +19,8 @@ use uuid::Uuid;
 const USAGE: &str = "Expected provision realm SLUG, provision client SLUG CLIENT CALLBACK, \
                      provision secret SLUG CLIENT, provision logout SLUG CLIENT ADDRESS, \
                      provision sender SLUG ADDRESS NAME, provision sender SLUG off, \
-                     provision address SLUG LOGIN ADDRESS LANGUAGE \
+                     provision address SLUG LOGIN ADDRESS LANGUAGE, \
+                     provision source SLUG ISSUER CLIENT, provision source SLUG off \
                      or provision password SLUG LOGIN with the password on standard input";
 pub const MINIMUM: usize = 15;
 
@@ -55,6 +56,24 @@ fn read_password() -> Result<String, &'static str> {
     let end = line.trim_end_matches(['\r', '\n']).len();
     line.truncate(end);
     Ok(line)
+}
+
+async fn source(service: &SignIn<'_>, arguments: &[&str]) -> Result<(), &'static str> {
+    let refused = |failure| match failure {
+        Failure::Denied => "The issuer or client is not usable",
+        Failure::Unavailable => "The database is unavailable or not migrated",
+    };
+    if let [issuer, client] = arguments[..] {
+        service
+            .enable_source(issuer, client)
+            .await
+            .map_err(refused)?;
+        println!("Accounts of this source move here when their owner signs in");
+    } else {
+        service.disable_source().await.map_err(refused)?;
+        println!("No more accounts move to this realm. Moved accounts stay");
+    }
+    Ok(())
 }
 
 async fn email(service: &SignIn<'_>, arguments: &[&str]) -> Result<(), &'static str> {
@@ -97,8 +116,8 @@ pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static 
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let (kind, slug) = match arguments[..] {
         [kind @ "realm", slug]
-        | [kind @ "sender", slug, "off"]
-        | [kind @ ("client" | "logout" | "sender"), slug, _, _]
+        | [kind @ ("sender" | "source"), slug, "off"]
+        | [kind @ ("client" | "logout" | "sender" | "source"), slug, _, _]
         | [kind @ "address", slug, _, _, _]
         | [kind @ ("password" | "secret"), slug, _] => (kind, slug),
         _ => return Err(USAGE),
@@ -128,6 +147,9 @@ pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static 
         repository: &repository,
         scope,
     };
+    if kind == "source" {
+        return source(&service, &arguments[2..]).await;
+    }
     if kind == "sender" || kind == "address" {
         return email(&service, &arguments).await;
     }

@@ -1,5 +1,5 @@
 //! Confirmed addresses, the durable outbox and password reset links. Needs
-//! migration 0008.
+//! migrations 0008 and 0009.
 //!
 //! The web process only queues messages. A separate worker claims them, creates
 //! the secret of a reset link and talks to the provider. It locks nothing but
@@ -80,7 +80,9 @@ pub(super) async fn spend_links(
                JOIN user_contacts c USING (realm_id,user_id,destination)
                JOIN email_settings s ON s.realm_id=m.realm_id AND s.enabled
              WHERE m.realm_id=$1 AND m.user_id=$2 AND m.proof_digest=$3
-               AND m.proof_until>clock_timestamp())",
+               AND m.proof_until>clock_timestamp())
+             OR EXISTS (SELECT 1 FROM legacy_links WHERE realm_id=$1 AND user_id=$2
+               AND proof_digest=$3 AND proof_until>clock_timestamp())",
         )
         .bind(realm)
         .bind(user)
@@ -92,16 +94,20 @@ pub(super) async fn spend_links(
             return Err(Failure::Denied);
         }
     }
-    // Queued rows are included to wait for a worker that is creating a proof.
-    sqlx::query(
+    for statement in [
+        "UPDATE legacy_links SET proof_digest=NULL,proof_until=NULL
+         WHERE realm_id=$1 AND user_id=$2 AND proof_digest IS NOT NULL",
+        // Queued rows are included to wait for a worker that is creating a proof.
         "UPDATE email_messages SET proof_digest=NULL,proof_until=NULL
          WHERE realm_id=$1 AND user_id=$2 AND (state='queued' OR proof_digest IS NOT NULL)",
-    )
-    .bind(realm)
-    .bind(user)
-    .execute(&mut **tx)
-    .await
-    .map_err(unavailable)?;
+    ] {
+        sqlx::query(statement)
+            .bind(realm)
+            .bind(user)
+            .execute(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+    }
     Ok(())
 }
 
@@ -232,7 +238,11 @@ impl SignIn<'_> {
              JOIN user_contacts c USING (realm_id,user_id,destination)
              JOIN email_settings s ON s.realm_id=m.realm_id AND s.enabled
              JOIN users u ON u.realm_id=m.realm_id AND u.id=m.user_id AND u.state='active'
-             WHERE m.realm_id=$1 AND m.proof_digest=$2 AND m.proof_until>clock_timestamp()",
+             WHERE m.realm_id=$1 AND m.proof_digest=$2 AND m.proof_until>clock_timestamp()
+             UNION ALL
+             SELECT u.id,u.login FROM legacy_links l
+             JOIN users u ON u.realm_id=l.realm_id AND u.id=l.user_id AND u.state='active'
+             WHERE l.realm_id=$1 AND l.proof_digest=$2 AND l.proof_until>clock_timestamp()",
         )
         .bind(self.scope.0)
         .bind(digest.as_bytes())

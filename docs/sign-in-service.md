@@ -61,7 +61,7 @@ All paths start with `/realms/{realm}`. An unknown or disabled realm answers 404
 | `/token` | Exchanges a code or a refresh token. Clients with a secret authenticate here |
 | `/userinfo` | Subject, plus `preferred_username` with the `profile` scope |
 | `/revoke` | Ends the client session of a token |
-| `/forgot`, `/reset` | [Password reset by email](email-delivery.md), only where a sender is set |
+| `/forgot`, `/reset` | [Password reset by email](email-delivery.md), only where a sender is set. `/reset` also serves [moved accounts](first-login.md) |
 | `/logout` | Ends the browser session and can return to the application |
 
 - Only an exact registered client and callback ever receive a redirect.
@@ -162,6 +162,7 @@ Argon2id work and get the same answer as a wrong password.
 
 - PKCE is required for every client, which some server-side libraries do not send.
 - There is no second factor or self-registration. Recovery needs [email](email-delivery.md).
+- Accounts can [move from Keycloak](first-login.md), which needs its own review.
 - Passwords are not compared with a list of breached ones.
 - There is no front-channel or back-channel logout.
 - Accounts and applications can only be created with the command above. It has
