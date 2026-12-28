@@ -37,6 +37,7 @@ is off by default and has had no independent review. This guide prepares and tes
    For [scheduled retention](privacy.md), create its login and run
    `psql -v retention=authika_retention -f deploy/postgres/retention-role.sql`.
    Repeat it if you install the demo account tables later. Then enable the timer.
+   For [email](email-delivery.md), do the same with `email-role.sql` and start the worker.
 4. Start the server with a read-only root, no capabilities and resource limits.
 
 ```sh

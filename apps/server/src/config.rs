@@ -15,6 +15,38 @@ pub struct SignInSettings {
     pub database_url: String,
 }
 
+/// For the separate email worker. The file holds the provider credentials.
+pub struct EmailSettings {
+    pub origin: String,
+    pub file: PathBuf,
+    pub database_url: String,
+}
+
+impl EmailSettings {
+    pub fn load() -> Result<Self, &'static str> {
+        Self::parse(
+            env::var_os("AUTHIKA_PUBLIC_URL"),
+            env::var_os("AUTHIKA_EMAIL_FILE"),
+            env::var_os("AUTHIKA_DATABASE_URL"),
+        )
+    }
+
+    fn parse(
+        origin: Option<OsString>,
+        file: Option<OsString>,
+        database_url: Option<OsString>,
+    ) -> Result<Self, &'static str> {
+        let (Some(origin), Some(file), Some(database_url)) = (origin, file, database_url) else {
+            return Err("The email worker needs AUTHIKA_PUBLIC_URL, AUTHIKA_EMAIL_FILE and AUTHIKA_DATABASE_URL");
+        };
+        Ok(Self {
+            origin: validate_origin(origin)?,
+            file: file.into(),
+            database_url: validate_database_url(database_url)?,
+        })
+    }
+}
+
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
@@ -74,16 +106,19 @@ fn sign_in(
     let database_url = database_url
         .ok_or("AUTHIKA_DATABASE_URL is required for the sign-in service")?
         .to_owned();
-    let origin = origin
-        .into_string()
-        .ok()
-        .filter(|raw| public_origin(raw))
-        .ok_or("AUTHIKA_PUBLIC_URL must be https://HOST or http://127.0.0.1:PORT without a path")?;
     Ok(Some(SignInSettings {
-        origin,
+        origin: validate_origin(origin)?,
         keys,
         database_url,
     }))
+}
+
+fn validate_origin(origin: OsString) -> Result<String, &'static str> {
+    origin
+        .into_string()
+        .ok()
+        .filter(|raw| public_origin(raw))
+        .ok_or("AUTHIKA_PUBLIC_URL must be https://HOST or http://127.0.0.1:PORT without a path")
 }
 
 /// Exactly the origin that browsers send. Plain HTTP is for one machine only.
@@ -211,6 +246,27 @@ mod tests {
         assert!(load(None, keys, database).is_err());
         assert!(load(origin, Some("keys"), database).is_err());
         assert!(load(origin, keys, None).is_err());
+    }
+
+    #[test]
+    fn email_worker_needs_every_setting() {
+        let load = |origin: Option<&str>, file: Option<&str>, database: Option<&str>| {
+            let [origin, file, database] = [origin, file, database].map(|v| v.map(Into::into));
+            EmailSettings::parse(origin, file, database).err()
+        };
+        let good = [
+            Some("https://id.example.test"),
+            Some("/run/email.json"),
+            Some("postgres://db/authika"),
+        ];
+        assert_eq!(load(good[0], good[1], good[2]), None);
+        for missing in 0..3 {
+            let mut less = good;
+            less[missing] = None;
+            assert!(load(less[0], less[1], less[2]).is_some());
+        }
+        assert!(load(Some("http://id.example.test"), good[1], good[2]).is_some());
+        assert!(load(good[0], good[1], Some("mysql://db/a")).is_some());
     }
 
     #[test]

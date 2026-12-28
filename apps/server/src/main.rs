@@ -3,6 +3,7 @@
 mod admission;
 mod config;
 mod correlation;
+mod email;
 mod error;
 mod lifecycle;
 mod listener;
@@ -64,18 +65,22 @@ fn service(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let settings = config::Config::load()?;
     let arguments: Option<Vec<String>> = std::env::args_os()
         .skip(1)
         .map(|argument| argument.into_string().ok())
         .collect();
+    // Its settings differ, because it needs no signing keys.
+    if arguments.as_deref() == Some(&["email".to_owned()]) {
+        return Ok(email::run(config::EmailSettings::load()?).await?);
+    }
+    let settings = config::Config::load()?;
     match arguments.as_deref() {
         Some([]) => {}
         Some([name]) if name == "retention" => return Ok(retention::run(settings).await?),
         Some([name, rest @ ..]) if name == "provision" => {
             return Ok(provision::run(settings, rest).await?)
         }
-        _ => return Err("Expected no argument, retention or provision".into()),
+        _ => return Err("Expected no argument, email, retention or provision".into()),
     }
     let state = Lifecycle::new(var_os("AUTHIKA_DRAIN_SECONDS"))?;
     let gate = Admission::new(var_os("AUTHIKA_MAX_IN_FLIGHT"))?;

@@ -3,6 +3,7 @@
 use crate::config::Config;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use iam_core::{
+    notifications::Language,
     organization::RealmUser,
     password_policy::Screening,
     postgres::{
@@ -16,9 +17,11 @@ use std::io::{BufRead, Read};
 use uuid::Uuid;
 
 const USAGE: &str = "Expected provision realm SLUG, provision client SLUG CLIENT CALLBACK, \
-                     provision secret SLUG CLIENT, provision logout SLUG CLIENT ADDRESS \
+                     provision secret SLUG CLIENT, provision logout SLUG CLIENT ADDRESS, \
+                     provision sender SLUG ADDRESS NAME, provision sender SLUG off, \
+                     provision address SLUG LOGIN ADDRESS LANGUAGE \
                      or provision password SLUG LOGIN with the password on standard input";
-const MINIMUM: usize = 15;
+pub const MINIMUM: usize = 15;
 
 fn stored(error: RepositoryError) -> &'static str {
     match error {
@@ -32,7 +35,7 @@ fn stored(error: RepositoryError) -> &'static str {
 }
 
 /// Catches keyboard mashing only. There is no breached password list yet.
-fn screen(password: &str) -> Screening {
+pub fn screen(password: &str) -> Screening {
     let distinct: std::collections::HashSet<char> = password.chars().collect();
     if distinct.len() < 6 {
         Screening::Blocked
@@ -54,11 +57,49 @@ fn read_password() -> Result<String, &'static str> {
     Ok(line)
 }
 
+async fn email(service: &SignIn<'_>, arguments: &[&str]) -> Result<(), &'static str> {
+    let refused = |failure| match failure {
+        Failure::Denied => "The address or name is not usable, or the account is disabled",
+        Failure::Unavailable => "The database is unavailable or not migrated",
+    };
+    match arguments[..] {
+        ["sender", _, "off"] => {
+            service.disable_email().await.map_err(refused)?;
+            println!("Email is off for this realm");
+        }
+        ["sender", _, address, name] => {
+            service.enable_email(address, name).await.map_err(refused)?;
+            println!("Email is on for this realm. Start authika-server email to send");
+        }
+        ["address", _, login, address, language] => {
+            let language = match language {
+                "en" => Language::English,
+                "fr" => Language::French,
+                _ => return Err("The language must be en or fr"),
+            };
+            let user = service
+                .account(login)
+                .await
+                .map_err(refused)?
+                .ok_or("There is no active account with this login name")?;
+            service
+                .set_contact(user, address, language)
+                .await
+                .map_err(refused)?;
+            println!("Address stored. Whoever reads this mailbox can reset the password");
+        }
+        _ => return Err(USAGE),
+    }
+    Ok(())
+}
+
 pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static str> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let (kind, slug) = match arguments[..] {
         [kind @ "realm", slug]
-        | [kind @ ("client" | "logout"), slug, _, _]
+        | [kind @ "sender", slug, "off"]
+        | [kind @ ("client" | "logout" | "sender"), slug, _, _]
+        | [kind @ "address", slug, _, _, _]
         | [kind @ ("password" | "secret"), slug, _] => (kind, slug),
         _ => return Err(USAGE),
     };
@@ -87,6 +128,9 @@ pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static 
         repository: &repository,
         scope,
     };
+    if kind == "sender" || kind == "address" {
+        return email(&service, &arguments).await;
+    }
     if kind != "password" {
         let client =
             PublicClient::parse(service.realm(), "public", arguments[2]).map_err(stored)?;

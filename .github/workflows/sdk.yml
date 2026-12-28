@@ -33,6 +33,7 @@ jobs:
           # Starts its own PostgreSQL from the programs in the runner image.
           cargo build --locked -p authika-server
           python -B tests/sign_in.py
+          python -B tests/email_delivery.py
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"

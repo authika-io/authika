@@ -54,6 +54,7 @@ jobs:
           cargo test --locked -p iam-core --lib postgres::policies:: -- --ignored
           cargo test --locked -p iam-core --lib postgres::sign_in:: -- --ignored
           cargo test --locked -p iam-core --lib postgres::client_access:: -- --ignored
+          cargo test --locked -p iam-core --lib postgres::email:: -- --ignored
       - run: python3 -B tests/rehearsal.py
       - run: python3 -B tests/query_plans.py
       - run: python3 -B tests/auth_load.py

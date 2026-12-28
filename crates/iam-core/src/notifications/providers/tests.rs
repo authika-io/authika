@@ -155,7 +155,11 @@ fn cases() -> Vec<Case> {
                 Some(json!({
                     "personalizations": [{"to": [{"email": TO}], "custom_args": {"authika_ref": id}}],
                     "from": {"email": FROM}, "subject": SUBJECT,
-                    "content": [{"type": "text/html", "value": HTML}]
+                    "content": [{"type": "text/html", "value": HTML}],
+                    "tracking_settings": {
+                        "click_tracking": {"enable": false, "enable_text": false},
+                        "open_tracking": {"enable": false}
+                    }
                 }))
             },
             accepted: || vec![reply(202, "")],
@@ -224,6 +228,7 @@ fn cases() -> Vec<Case> {
             body: |id| {
                 Some(json!({
                     "From": FROM, "To": TO, "Subject": SUBJECT, "HtmlBody": HTML,
+                    "TrackOpens": false, "TrackLinks": "None",
                     "Metadata": {"authika_ref": id}
                 }))
             },
@@ -269,7 +274,7 @@ fn cases() -> Vec<Case> {
             body: |id| {
                 Some(json!({"Messages": [{
                     "From": {"Email": FROM}, "To": [{"Email": TO}], "Subject": SUBJECT,
-                    "HTMLPart": HTML, "CustomID": id
+                    "HTMLPart": HTML, "CustomID": id, "TrackOpens": "disabled", "TrackClicks": "disabled"
                 }]}))
             },
             accepted: || vec![reply(200, r#"{"Messages":[{"Status":"success"}]}"#)],
@@ -291,7 +296,7 @@ fn cases() -> Vec<Case> {
             stable: Stable::Header("Idempotency-Key"),
             body: |_| {
                 Some(json!({
-                    "options": {"transactional": true},
+                    "options": {"transactional": true, "open_tracking": false, "click_tracking": false},
                     "recipients": [{"address": {"email": TO}}],
                     "content": {"from": {"email": FROM}, "subject": SUBJECT, "html": HTML}
                 }))
@@ -457,7 +462,8 @@ fn cases() -> Vec<Case> {
             body: |id| {
                 Some(json!({
                     "from": {"address": FROM}, "to": [{"email_address": {"address": TO}}],
-                    "subject": SUBJECT, "htmlbody": HTML, "client_reference": id
+                    "subject": SUBJECT, "htmlbody": HTML, "client_reference": id,
+                    "track_opens": false, "track_clicks": false
                 }))
             },
             accepted: || {
@@ -480,6 +486,7 @@ fn cases() -> Vec<Case> {
             body: |id| {
                 Some(json!({"key": "synthetic-key", "message": {
                     "from_email": FROM, "to": [{"email": TO}], "subject": SUBJECT, "html": HTML,
+                    "track_opens": false, "track_clicks": false,
                     "metadata": {"authika_ref": id}
                 }}))
             },
@@ -982,6 +989,7 @@ fn mailgun_form_has_one_part_per_field() {
         ("to", TO),
         ("subject", SUBJECT),
         ("html", HTML),
+        ("o:tracking", "no"),
         ("v:authika_ref", &id),
     ] {
         expected += &format!(

@@ -193,6 +193,7 @@ fn prompt(
     headers: &HeaderMap,
     accepted: &Accepted<'_>,
     fields: &Fields,
+    recovery: bool,
     notice: Notice,
 ) -> Response {
     bound(realm, headers, |proof| {
@@ -202,6 +203,7 @@ fn prompt(
             &fields.query(),
             proof,
             origin(accepted.redirect),
+            recovery,
             notice,
         )
     })
@@ -285,7 +287,11 @@ async fn start(realm: Realm, headers: HeaderMap, fields: Fields) -> Result<Respo
     if valid.prompt.silent {
         return Ok(accepted.error(&realm, "login_required"));
     }
-    Ok(prompt(&realm, &headers, &accepted, &fields, Notice::None))
+    let recovery = realm.sign_in().email_enabled().await.map_err(outage)?;
+    let notice = Notice::None;
+    Ok(prompt(
+        &realm, &headers, &accepted, &fields, recovery, notice,
+    ))
 }
 
 pub fn either(result: Result<Response, Response>) -> Response {
@@ -314,7 +320,8 @@ async fn submit(realm: Realm, request: Request) -> Result<Response, Response> {
         Ok(valid) => valid,
         Err(code) => return Ok(accepted.error(&realm, code)),
     };
-    let again = |notice| prompt(&realm, &headers, &accepted, &fields, notice);
+    let recovery = realm.sign_in().email_enabled().await.map_err(outage)?;
+    let again = |notice| prompt(&realm, &headers, &accepted, &fields, recovery, notice);
     if !genuine(&realm, &headers, &form) {
         return Ok(again(Notice::Stale));
     }

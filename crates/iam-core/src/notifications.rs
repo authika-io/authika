@@ -1,5 +1,9 @@
 //! Process-local email delivery contract for trusted outbox workers.
-use crate::realm::RealmState;
+use crate::{
+    activation::Delivery,
+    realm::{RealmSlug, RealmState},
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -18,6 +22,32 @@ pub enum Template {
     NewDevice,
     Login(LoginContext),
     PasswordChanged,
+    /// Needs a mailbox with a reset page.
+    PasswordReset(ResetProof),
+}
+
+/// Secret part of one reset link. It has no debug output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ResetProof([u8; 32]);
+
+impl ResetProof {
+    pub fn new(proof: Delivery) -> Self {
+        Self(proof.into_bytes())
+    }
+}
+
+/// Address of the hosted page that accepts a reset proof.
+pub struct ResetPage(String);
+
+impl ResetPage {
+    /// `origin` comes from the server configuration, never from a request.
+    pub fn new(origin: &str, realm: &RealmSlug) -> Result<Self, Denied> {
+        let safe = |b: u8| b.is_ascii_alphanumeric() || b"-.:[]/".contains(&b);
+        if !origin.starts_with("http") || !origin.bytes().all(safe) {
+            return Err(Denied);
+        }
+        Ok(Self(format!("{origin}/realms/{}/reset", realm.as_str())))
+    }
 }
 
 /// No IP address, city, user agent or device identifier crosses the provider boundary.
@@ -119,6 +149,16 @@ pub struct Intent {
     pub expires: Instant,
 }
 
+/// Whether a public display name can be shown in a message. Markup and line
+/// breaks are refused.
+pub fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty()
+        && label.len() <= 80
+        && label
+            .chars()
+            .all(|c| c.is_alphanumeric() || " .-&'".contains(c))
+}
+
 /// Private adapter input. No arbitrary template variables or debug output.
 pub struct Email {
     pub key: Key,
@@ -152,6 +192,16 @@ pub trait Provider {
     fn lookup(&self, key: Key, deadline: Instant) -> Lookup;
 }
 
+impl Provider for Box<dyn Provider> {
+    fn send(&self, email: Email) -> Outcome {
+        (**self).send(email)
+    }
+
+    fn lookup(&self, key: Key, deadline: Instant) -> Lookup {
+        (**self).lookup(key, deadline)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ready,
@@ -175,6 +225,7 @@ struct Entry {
 pub struct Mailbox<P> {
     realm: Uuid,
     escaped_label: String,
+    reset_page: Option<ResetPage>,
     provider: P,
     timeout: Duration,
     entries: Mutex<HashMap<Uuid, Entry>>,
@@ -185,11 +236,7 @@ impl<P: Provider> Mailbox<P> {
     /// into a text node only. Never accept it from a notification request.
     pub fn new(realm: Uuid, label: &str, timeout: Duration, provider: P) -> Result<Self, Denied> {
         if realm.is_nil()
-            || label.trim().is_empty()
-            || label.len() > 80
-            || !label
-                .chars()
-                .all(|c| c.is_alphanumeric() || " .-&'".contains(c))
+            || !valid_label(label)
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
         {
@@ -198,10 +245,18 @@ impl<P: Provider> Mailbox<P> {
         Ok(Self {
             realm,
             escaped_label: label.replace('&', "&amp;").replace('\'', "&#39;"),
+            reset_page: None,
             provider,
             timeout,
             entries: Mutex::default(),
         })
+    }
+
+    pub fn with_reset_page(self, page: ResetPage) -> Self {
+        Self {
+            reset_page: Some(page),
+            ..self
+        }
     }
 
     fn render(&self, intent: Intent, deadline: Instant) -> Email {
@@ -214,10 +269,13 @@ impl<P: Provider> Mailbox<P> {
             (NewDevice, French) => "Connexion depuis un nouvel appareil",
             (PasswordChanged, English) => "Your password was changed",
             (PasswordChanged, French) => "Votre mot de passe a été modifié",
+            (PasswordReset(_), English) => "Reset your password",
+            (PasswordReset(_), French) => "Réinitialisez votre mot de passe",
         };
         let detail = match intent.template {
             Login(context) => context.detail(intent.language),
-            _ => String::new(),
+            PasswordReset(proof) => self.link(proof, intent.language),
+            NewDevice | PasswordChanged => String::new(),
         };
         Email {
             key: intent.key,
@@ -228,6 +286,25 @@ impl<P: Provider> Mailbox<P> {
             html: format!("<p>{}</p><p>{subject}</p>{detail}", self.escaped_label),
             deadline,
         }
+    }
+
+    /// The visible text is the address itself, so a reader can check it.
+    fn link(&self, proof: ResetProof, language: Language) -> String {
+        let page = self.reset_page.as_ref().map_or("", |page| &page.0);
+        let address = format!("{page}?token={}", URL_SAFE_NO_PAD.encode(proof.0));
+        let (before, after) = match language {
+            Language::English => (
+                "Someone asked to reset the password of your account. \
+                 Open this link within 30 minutes to choose a new one:",
+                "If this was not you, ignore this message. Your password stays the same.",
+            ),
+            Language::French => (
+                "Une réinitialisation du mot de passe de votre compte a été demandée. \
+                 Ouvrez ce lien dans les 30 minutes pour en choisir un nouveau :",
+                "Si ce n’était pas vous, ignorez ce message. Votre mot de passe reste inchangé.",
+            ),
+        };
+        format!("<p>{before}</p><p><a href=\"{address}\">{address}</a></p><p>{after}</p>")
     }
 
     /// The worker must reauthorize the realm, destination and operation before
@@ -245,6 +322,7 @@ impl<P: Provider> Mailbox<P> {
             || intent.key.realm != self.realm
             || intent.key.intent.is_nil()
             || intent.destination.is_nil()
+            || (matches!(intent.template, Template::PasswordReset(_)) && self.reset_page.is_none())
         {
             return Err(Denied);
         }
@@ -428,6 +506,40 @@ mod tests {
         );
         assert_eq!(sent[1].subject, "Your password was changed");
         assert!(!sent[0].html.contains(&a.destination.to_string()));
+    }
+
+    #[test]
+    fn reset_links_need_a_page_and_carry_only_the_proof() {
+        let slug = RealmSlug::parse("east").unwrap();
+        for origin in ["", "id.example.test", "https://x\"><b>", "https://x?a"] {
+            assert!(ResetPage::new(origin, &slug).is_err(), "{origin}");
+        }
+        let proof = || ResetProof([255; 32]);
+        for (language, subject) in [
+            (Language::English, "Reset your password"),
+            (Language::French, "Réinitialisez votre mot de passe"),
+        ] {
+            let event = Intent {
+                template: Template::PasswordReset(proof()),
+                language,
+                ..intent()
+            };
+            let m = mailbox(&[Outcome::Accepted], &[]);
+            assert_eq!(m.send(Active, event), Err(Denied));
+            let page = ResetPage::new("https://id.example.test", &slug).unwrap();
+            let m = m.with_reset_page(page);
+            assert_eq!(m.send(Active, event), Ok(Status::Accepted));
+            let sent = m.provider.sent.lock().unwrap();
+            assert_eq!(sent[0].subject, subject);
+            let link = format!(
+                "https://id.example.test/realms/east/reset?token={}8",
+                "_".repeat(42)
+            );
+            assert!(sent[0]
+                .html
+                .contains(&format!("<a href=\"{link}\">{link}</a>")));
+            assert!(!sent[0].html.contains(&event.destination.to_string()));
+        }
     }
 
     #[test]

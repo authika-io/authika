@@ -2,8 +2,8 @@
 
 The modules under `iam_core::notifications` connect the
 [delivery contract](m2-notifications.md) to SMTP and 20 hosted mail APIs.
-The server does not use them yet. A deployment still needs a durable outbox
-worker and an address directory. No adapter was tested with a live account.
+The [email worker](email-delivery.md) uses them with a durable outbox and the
+confirmed addresses in PostgreSQL. No adapter was tested with a live account.
 
 ## Build an adapter
 
@@ -121,7 +121,12 @@ before enabling a provider. The contract tests send no live requests.
 - **SendPulse:** the OAuth client credentials flow is not implemented.
 - **Amazon SES, Oracle:** government, China and sovereign regions are not
   supported. A temporary AWS credential is not refreshed.
-- **Tracking:** disable open and click tracking in each provider account.
+- **Tracking:** click tracking rewrites links, so the provider would see a
+  password reset secret. Requests disable open and click tracking for SendGrid,
+  Mailgun, Postmark, Mailjet, SparkPost, ZeptoMail, Mailchimp Transactional
+  and Elastic Email v5. The fields were checked against the vendor pages on
+  28 December 2026. Disable tracking in the account for all others. Amazon SES
+  offers an override too, but it needs an extra permission, so it is not used.
 
 ## SMTP
 

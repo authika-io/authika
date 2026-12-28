@@ -1,6 +1,6 @@
 //! Personal data export, erasure and retention for one realm.
 //! The caller authenticates the operator and verifies their duties. Needs
-//! migrations 0005 and 0006.
+//! migrations 0005 to 0008.
 use super::{RealmRepository, RealmScope};
 use crate::organization::RealmUser;
 use sqlx::{Postgres, Transaction};
@@ -42,15 +42,17 @@ pub struct Removed {
     pub sessions: u64,
     /// Old browser sessions. Those of an erased account are not counted.
     pub browsers: u64,
+    /// Old outbox rows. Those of an erased account are not counted.
+    pub messages: u64,
     pub accounts: u64,
 }
 
 impl Removed {
     /// Whether a batch of `limit` accounts per step may have left work behind.
-    /// Every account in the first step loses at least one session of any kind.
+    /// Every account in the first step loses at least one session or message.
     fn full(&self, limit: u16) -> bool {
         let limit = u64::from(limit);
-        self.accounts >= limit || self.sessions + self.browsers >= limit
+        self.accounts >= limit || self.sessions + self.browsers + self.messages >= limit
     }
 }
 
@@ -89,13 +91,15 @@ async fn known_data_only(tx: &mut Transaction<'_, Postgres>) -> Result<bool, Pri
            SELECT 1 FROM pg_constraint WHERE contype='f' AND (
              (confrelid='users'::regclass
               AND conrelid NOT IN ('auth_sessions'::regclass,'privacy_erasures'::regclass,
-                                   'user_passwords'::regclass,'browser_sessions'::regclass)
+                                   'user_passwords'::regclass,'browser_sessions'::regclass,
+                                   'user_contacts'::regclass,'email_messages'::regclass)
               AND conrelid IS DISTINCT FROM demo.id)
              OR (confrelid='auth_sessions'::regclass
                  AND conrelid NOT IN ('session_grants'::regclass,'refresh_tokens'::regclass))
              OR (confrelid='browser_sessions'::regclass AND conrelid<>'session_grants'::regclass)
              OR confrelid IN ('privacy_erasures'::regclass,'user_passwords'::regclass,
-                              'session_grants'::regclass,'refresh_tokens'::regclass,demo.id)
+                              'session_grants'::regclass,'refresh_tokens'::regclass,
+                              'user_contacts'::regclass,'email_messages'::regclass,demo.id)
            )
          ) FROM demo",
     )
@@ -124,8 +128,8 @@ async fn erase(
             .await
             .map_err(internal)?;
     }
-    // Grants and refresh tokens go with their session. Passwords and browser
-    // sessions go with the account below.
+    // Grants and refresh tokens go with their session. Passwords, browser
+    // sessions, the address and queued email go with the account below.
     let sessions = sqlx::query("DELETE FROM auth_sessions WHERE realm_id=$1 AND user_id=ANY($2)")
         .bind(scope.0)
         .bind(users)
@@ -158,6 +162,7 @@ async fn erase(
     Ok(Removed {
         sessions,
         browsers: 0,
+        messages: 0,
         accounts,
     })
 }
@@ -243,6 +248,13 @@ impl RealmRepository {
                     FROM session_grants g JOIN auth_sessions s
                       ON s.realm_id=g.realm_id AND s.session_id=g.session_id
                     WHERE s.realm_id=u.realm_id AND s.user_id=u.id), '[]'),
+                'contact', (SELECT jsonb_build_object('address',c.address,'language',c.language,
+                    'confirmed_at',c.confirmed_at) FROM user_contacts c
+                    WHERE c.realm_id=u.realm_id AND c.user_id=u.id),
+                'messages', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'template',m.template,'state',m.state,'attempts',m.attempts,'created_at',m.created_at)
+                    ORDER BY m.created_at, m.message_id)
+                    FROM email_messages m WHERE m.realm_id=u.realm_id AND m.user_id=u.id), '[]'),
                 'erasure', (SELECT jsonb_build_object('requested_at', e.requested_at, 'due_at', e.due_at)
                     FROM privacy_erasures e WHERE e.realm_id=u.realm_id AND e.user_id=u.id)
              )::text FROM users u WHERE u.realm_id=$1 AND u.id=$2",
@@ -491,6 +503,7 @@ impl RealmRepository {
                     retries = 0;
                     total.sessions += removed.sessions;
                     total.browsers += removed.browsers;
+                    total.messages += removed.messages;
                     total.accounts += removed.accounts;
                     if !removed.full(limit) {
                         return Ok(());
@@ -557,7 +570,9 @@ impl RealmRepository {
                OR EXISTS (SELECT 1 FROM browser_sessions b WHERE b.realm_id=u.realm_id AND b.user_id=u.id
                           AND b.expires_at + $2*interval '1 day' <= statement_timestamp()
                           AND NOT EXISTS (SELECT 1 FROM session_grants g WHERE g.realm_id=b.realm_id
-                                          AND g.browser_id=b.browser_id)))
+                                          AND g.browser_id=b.browser_id))
+               OR EXISTS (SELECT 1 FROM email_messages m WHERE m.realm_id=u.realm_id AND m.user_id=u.id
+                          AND m.expires_at + $2*interval '1 day' <= statement_timestamp()))
              ORDER BY u.id LIMIT $3 FOR UPDATE OF u SKIP LOCKED",
         )
         .bind(scope.0)
@@ -596,6 +611,19 @@ impl RealmRepository {
         .await
         .map_err(internal)?
         .rows_affected();
+        let messages = sqlx::query(
+            "DELETE FROM email_messages m WHERE m.realm_id=$1 AND m.user_id=ANY($2)
+             AND m.expires_at + $3*interval '1 day' <= statement_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM privacy_holds h WHERE h.realm_id=m.realm_id
+                             AND h.user_id=m.user_id AND h.released_at IS NULL)",
+        )
+        .bind(scope.0)
+        .bind(&stale)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?
+        .rows_affected();
         let due: Vec<Uuid> = sqlx::query_scalar(
             "SELECT u.id FROM users u JOIN privacy_erasures e ON e.realm_id=u.realm_id AND e.user_id=u.id
              WHERE u.realm_id=$1 AND u.state='disabled' AND e.due_at <= statement_timestamp()
@@ -623,6 +651,7 @@ impl RealmRepository {
         Ok(Removed {
             sessions: sessions + erased.sessions,
             browsers,
+            messages,
             accounts: erased.accounts,
         })
     }
@@ -729,6 +758,8 @@ mod tests {
             sqlx::query_scalar(
                 "SELECT (SELECT count(*) FROM user_passwords WHERE realm_id=$1)
                       + (SELECT count(*) FROM browser_sessions WHERE realm_id=$1)
+                      + (SELECT count(*) FROM user_contacts WHERE realm_id=$1)
+                      + (SELECT count(*) FROM email_messages WHERE realm_id=$1)
                       + (SELECT count(*) FROM session_grants WHERE realm_id=$1)
                       + (SELECT count(*) FROM refresh_tokens WHERE realm_id=$1)",
             )
@@ -816,6 +847,12 @@ mod tests {
                  FROM client_redirects WHERE realm_id=$1 AND $2<>$3",
                 "INSERT INTO refresh_tokens(realm_id,token_digest,session_id)
                  SELECT $1,decode(repeat('ab',32),'hex'),$3 WHERE $2<>$3",
+                "INSERT INTO user_contacts(realm_id,user_id,destination,address,language)
+                 VALUES ($1,$2,$3,'subject@example.test','en')",
+                "INSERT INTO email_messages(realm_id,message_id,user_id,destination,template,
+                   created_at,expires_at,proof_digest,proof_until)
+                 SELECT $1,$3,$2,$3,'password_reset',t,t+interval '15 minutes',
+                   decode(repeat('ab',32),'hex'),t FROM (SELECT now() AS t) AS sampled",
             ] {
                 sqlx::query(statement)
                     .bind(tenant.0)
@@ -1040,6 +1077,7 @@ mod tests {
             Removed {
                 sessions,
                 browsers,
+                messages: 0,
                 accounts,
             }
             .full(2)
@@ -1077,6 +1115,8 @@ mod tests {
         assert_eq!(document["password"]["minimum"], 15);
         assert_eq!(document["browsers"].as_array().unwrap().len(), 1);
         assert_eq!(document["grants"][0]["scope"], "openid");
+        assert_eq!(document["contact"]["address"], "subject@example.test");
+        assert_eq!(document["messages"][0]["template"], "password_reset");
         if with_profiles() {
             let profile = &document["profile"];
             assert_eq!(profile.as_object().unwrap().len(), 5);
@@ -1277,7 +1317,7 @@ mod tests {
         );
         assert_eq!(f.count(scope).await, (0, 0));
         assert_eq!(f.sign_in_rows(scope).await, 0);
-        assert_eq!(f.sign_in_rows(f.other).await, 4);
+        assert_eq!(f.sign_in_rows(f.other).await, 6);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);
@@ -1305,6 +1345,13 @@ mod tests {
             "INSERT INTO auth_sessions(realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at)
              SELECT $1,gen_random_uuid(),$2,'web',now()-age,now()-age,300,now()-age+interval '1 hour'
              FROM unnest(ARRAY[interval '29 days',interval '31 days',interval '90 days']) AS age",
+        )
+        .await;
+        f.sql(
+            "INSERT INTO email_messages(realm_id,message_id,user_id,destination,template,created_at,expires_at)
+             SELECT realm_id,gen_random_uuid(),user_id,destination,'password_changed',
+                    now()-interval '32 days',now()-interval '31 days'
+             FROM user_contacts WHERE realm_id=$1 AND user_id=$2",
         )
         .await;
         let hold = Uuid::new_v4();
@@ -1336,6 +1383,7 @@ mod tests {
             Ok(Removed {
                 sessions: 2,
                 browsers: 0,
+                messages: 1,
                 accounts: 0
             })
         );
@@ -1349,11 +1397,11 @@ mod tests {
         }
 
         // An old browser session stays only while a client session refers to it.
-        assert_eq!(f.sign_in_rows(scope).await, 4);
+        assert_eq!(f.sign_in_rows(scope).await, 6);
         f.sql("DELETE FROM session_grants WHERE realm_id=$1 AND $2 IS NOT NULL")
             .await;
         repo.enforce_retention(scope, 10).await.unwrap();
-        assert_eq!(f.sign_in_rows(scope).await, 2);
+        assert_eq!(f.sign_in_rows(scope).await, 4);
 
         // Simulate a restore that predates an erasure recorded elsewhere.
         assert_eq!(
@@ -1362,7 +1410,7 @@ mod tests {
         );
         assert_eq!(f.count(scope).await, (0, 0));
         assert_eq!(f.sign_in_rows(scope).await, 0);
-        assert_eq!(f.sign_in_rows(f.other).await, 4);
+        assert_eq!(f.sign_in_rows(f.other).await, 6);
         if with_profiles() {
             assert!(!f.has_profile(scope).await);
             assert!(f.has_profile(f.other).await);

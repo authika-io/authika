@@ -4,6 +4,7 @@ mod authorize;
 mod form;
 mod logout;
 mod page;
+mod recovery;
 mod token;
 
 use crate::config::SignInSettings;
@@ -253,7 +254,9 @@ pub fn routes(settings: SignInSettings) -> Result<Router, &'static str> {
     let pages = Router::new()
         .route("/authorize", get(authorize::get).post(authorize::post))
         .route("/sign-in", post(authorize::sign_in))
-        .route("/logout", get(logout::get).post(logout::post));
+        .route("/logout", get(logout::get).post(logout::post))
+        .route("/forgot", get(recovery::ask).post(recovery::request))
+        .route("/reset", get(recovery::open).post(recovery::change));
     let realm = open
         .merge(pages)
         .route_layer(from_fn_with_state(service, resolve))

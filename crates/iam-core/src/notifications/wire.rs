@@ -1,7 +1,7 @@
 //! Deadline-bound TCP and TLS client streams.
 use super::{delivery::valid_domain, Denied};
 use rustls::{
-    pki_types::{CertificateDer, ServerName},
+    pki_types::{pem::PemObject, CertificateDer, ServerName},
     ClientConfig, ClientConnection, RootCertStore, StreamOwned,
 };
 use std::{
@@ -26,6 +26,12 @@ impl Trust {
     /// Trust only these DER certificates, for a private authority.
     pub fn only(authorities: Vec<Vec<u8>>) -> Result<Self, Denied> {
         Self::build(authorities.into_iter().map(CertificateDer::from).collect())
+    }
+
+    /// Trust only the certificates in this PEM text.
+    pub fn pem(text: &[u8]) -> Result<Self, Denied> {
+        let authorities: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(text).collect();
+        Self::build(authorities.map_err(|_| Denied)?)
     }
 
     fn build(authorities: Vec<CertificateDer<'static>>) -> Result<Self, Denied> {

@@ -55,7 +55,9 @@ late results, failures, retries, expiry, tenant isolation and localization.
 
 The in-memory map fails closed at 10,000 retained intents per realm.
 It does not survive restart or coordinate multiple processes. A provider
-panic can leave an entry busy. Before deployment, review provider credentials,
+panic can leave an entry busy. The [email worker](email-delivery.md) uses this
+mailbox for single attempts and keeps the durable state in PostgreSQL. For
+any other integration, review provider credentials,
 authorization, timeouts, outage handling and data retention. Integrate a
 transactional outbox with durable deduplication, scheduled retry delays and
 reconciliation after worker crashes. Never assume a lost response means

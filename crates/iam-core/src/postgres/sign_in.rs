@@ -4,8 +4,11 @@
 //! that decides who is signed in happens here, under the database clock.
 //! Locks are always taken in the order realm, user, client, browser, session.
 use super::{
-    accounts::WORKERS, clients::PublicClient, grants::S256, RealmRepository, RealmScope,
-    RepositoryError,
+    accounts::WORKERS,
+    clients::PublicClient,
+    email::{self, Notice},
+    grants::S256,
+    RealmRepository, RealmScope, RepositoryError,
 };
 use crate::{
     activation::{Challenge, Delivery},
@@ -119,12 +122,12 @@ pub struct SignIn<'a> {
     pub scope: RealmScope,
 }
 
-fn secret() -> Result<(Challenge, Delivery), Failure> {
+pub(super) fn secret() -> Result<(Challenge, Delivery), Failure> {
     Challenge::issue(Instant::now()).map_err(unavailable)
 }
 
 /// Logins are hashed only to spread them. This is not a secret.
-fn bucket(scope: RealmScope, login: &str) -> i32 {
+pub(super) fn bucket(scope: RealmScope, login: &str) -> i32 {
     let mut hash = Sha256::new();
     hash.update(scope.0.as_bytes());
     hash.update(login.as_bytes());
@@ -192,6 +195,20 @@ impl SignIn<'_> {
         password: String,
         screen: fn(&str) -> Screening,
     ) -> Result<(), Failure> {
+        self.change_password(user, minimum, password, screen, None)
+            .await
+    }
+
+    /// With the digest of a reset link, the change happens only if the link
+    /// still works at that moment, and it is used up.
+    pub(super) async fn change_password(
+        &self,
+        user: RealmUser,
+        minimum: usize,
+        password: String,
+        screen: fn(&str) -> Screening,
+        link: Option<&[u8]>,
+    ) -> Result<(), Failure> {
         let realm = self.scope.0;
         let user = self.scope.user_id(user).map_err(denied)?;
         let policy = PasswordPolicy::new(realm, minimum).map_err(denied)?;
@@ -231,6 +248,7 @@ impl SignIn<'_> {
         if found.is_none() {
             return Err(Failure::Denied);
         }
+        email::spend_links(&mut tx, realm, user, link).await?;
         let changed = match expected {
             None => sqlx::query(
                 "INSERT INTO user_passwords(realm_id,user_id,minimum,hashes)
@@ -258,6 +276,9 @@ impl SignIn<'_> {
         end_user_sessions(&mut tx, realm, user)
             .await
             .map_err(unavailable)?;
+        if expected.is_some() {
+            email::queue(&mut tx, realm, user, Notice::PasswordChanged).await?;
+        }
         tx.commit().await.map_err(unavailable)
     }
 
@@ -398,7 +419,23 @@ impl SignIn<'_> {
         if opened.rows_affected() != 1 {
             return Err(Failure::Denied);
         }
-        if let Some(digest) = previous.and_then(|token| Challenge::digest(token).ok()) {
+        let previous = previous.and_then(|token| Challenge::digest(token).ok());
+        // The secret of an earlier session, even an ended one, shows that this
+        // browser signed in to the account before.
+        let familiar: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM browser_sessions
+             WHERE realm_id=$1 AND token_digest=$2 AND user_id=$3)",
+        )
+        .bind(self.scope.0)
+        .bind(previous.as_ref().map(|digest| digest.as_bytes()))
+        .bind(proof.user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        if !familiar {
+            email::queue(&mut tx, self.scope.0, proof.user, Notice::SignIn).await?;
+        }
+        if let Some(digest) = previous {
             sqlx::query(
                 "UPDATE session_grants g SET browser_id=$3 FROM browser_sessions b
                  WHERE b.realm_id=$1 AND b.token_digest=$2 AND b.user_id=$4 AND NOT b.revoked

@@ -6,6 +6,7 @@ pub mod clients;
 pub mod confidential;
 #[cfg(test)]
 mod consistency;
+pub mod email;
 pub mod grants;
 pub mod migration;
 pub mod organizations;
