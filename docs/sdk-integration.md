@@ -2,7 +2,7 @@
 
 Run from the repository root on an isolated Linux x86-64 host with Python
 3.12, Node.js 22 or 24, Git, Go 1.24+, JDK 17+, Maven, PHP 8.2+ with
-OpenSSL, Composer 2, the repository Rust toolchain and port
+cURL and OpenSSL, Composer 2, the repository Rust toolchain and port
 8081 free. The wheel hashes target this CI platform. They pin the demo's
 existing PyJWT verifier and cryptography dependencies.
 
@@ -16,12 +16,12 @@ bash tests/build-sdks.sh "$clients"
 python -B tests/sdk_live.py "$clients"
 ```
 
-The build downloads and runs code from the six login client commits in `tests/sdk.lock`.
+The build downloads and runs code from the seven SDK commits in `tests/sdk.lock`.
 Review changes to these pins before running the build. If Maven uses a custom
 local repository, set `MAVEN_REPO_LOCAL` to its path for the Java runner.
 
 The runner starts and stops its own loopback issuer. It runs the protocol
-suite and browser callbacks, then exercises all five backend SDKs in
+suite and browser callbacks, then exercises the backend SDKs in
 both realms. Each backend receives a fresh authorization code exchange
 via stdin. No refresh token is forwarded. Failed child processes fail the
 suite without copying their diagnostics into the log. Logout must invalidate

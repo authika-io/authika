@@ -253,13 +253,17 @@ def go(v):
 
 package authika
 
+// SpecVersion is the version of the administration API specification.
+const SpecVersion = "{v['version']}"
+
+// SpecDigest is the SHA-256 of that specification.
+const SpecDigest = "{v['digest']}"
+
 const (
-	adminSpecVersion = "{v['version']}"
-	adminSpecDigest  = "{v['digest']}"
-	adminEndpoint    = "{v['endpoint']}"
-	adminSlug        = `{v['slug']}`
-	adminRevision    = `{v['revision']}`
-	adminMaxPage     = {v['limit']}
+	adminEndpoint = "{v['endpoint']}"
+	adminSlug     = `{v['slug']}`
+	adminRevision = `{v['revision']}`
+	adminMaxPage  = {v['limit']}
 )
 
 var adminRetryable = map[string]bool{{{safe}}}
@@ -302,9 +306,11 @@ import java.util.Map;
 import java.util.Set;
 
 /** {NOTICE.format(**v)} */
-final class AdminContract {{
-    static final String SPEC_VERSION = "{v['version']}";
-    static final String SPEC_DIGEST = "{v['digest']}";
+public final class AdminContract {{
+    /** Version of the administration API specification. */
+    public static final String SPEC_VERSION = "{v['version']}";
+    /** SHA-256 of that specification. */
+    public static final String SPEC_DIGEST = "{v['digest']}";
     static final String ENDPOINT = "{v['endpoint']}";
     static final String SLUG = "{v['slug']}";
     static final String REVISION = "{v['revision']}";
@@ -337,7 +343,7 @@ pub(crate) const ERRORS: [(u16, &str); {len(v['errors'])}] = [
 # Keys are relative to the output directory. Each file is copied into its SDK repository.
 TARGETS = {
     "node/contract.mjs": node,
-    "python/authika_contract.py": python,
+    "python/authika/_contract.py": python,
     "go/contract.go": go,
     "php/src/AdminContract.php": php,
     "java/src/main/java/io/authika/AdminContract.java": java,

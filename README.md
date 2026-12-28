@@ -58,5 +58,6 @@ Choose the repository for your application. Each SDK includes its own setup inst
 | Go | [authika-go](https://github.com/authika-io/authika-go) |
 | PHP | [authika-php](https://github.com/authika-io/authika-php) |
 | Java | [authika-java](https://github.com/authika-io/authika-java) |
+| Rust | [authika-rust](https://github.com/authika-io/authika-rust) |
 
-See the [integration instructions](docs/sdk-integration.md) to test all six against the synthetic issuer.
+See the [integration instructions](docs/sdk-integration.md) to test them against the synthetic issuer and the real sign-in service.
