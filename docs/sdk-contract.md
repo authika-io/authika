@@ -128,6 +128,31 @@ browser session at the issuer.
 **Saved sessions.** They hold tokens in plain form, so the application protects
 them. Only one holder may refresh at a time.
 
+## Web frameworks
+
+The SDKs contain optional integrations for Express, Fastify, FastAPI, Django, `net/http`,
+Laravel and axum. The packages work without these frameworks. `tests/sdk_web.py` signs in at
+the example server of each one.
+
+**Routes.** GET on the login path starts a sign-in, GET on the path of the redirect URI
+finishes it and POST on the logout path ends the session. Other methods get 405. Every
+answer forbids caching.
+
+**Guard.** A page request without a session goes to the login path. Every other one gets 401.
+A refused sign-in is 403 and an unavailable issuer 503.
+
+**Sessions.** Tokens stay on the server and the browser holds only a random ID. Every
+sign-in creates a new ID, and a refused callback changes nothing. A session lasts one
+hour by default and is not extended. A sign-out first ends it here, then at the issuer.
+
+**Cookies.** They are `HttpOnly`, `SameSite=Lax` and without a domain. With an HTTPS redirect
+URI they are also `Secure` and have the prefix `__Host-`. A session cookie that occurs
+twice does not count. Django and Laravel use their own server-side sessions with their
+own cookie settings and form protection, and refuse sessions stored in cookies.
+
+**Redirects.** After a sign-in and a sign-out they lead to one configured path of the
+application, never to an address from the request.
+
 ## Machine clients
 
 Every backend SDK can get tokens for a service and inspect tokens for an API. Only
@@ -185,7 +210,8 @@ realms, foreign tokens, a rotation with three keys, sign-out and an outage. It
 needs the programs of `tests/sign_in.py`. `tests/sdk_flow.py DIRECTORY` lets every
 SDK handle whole sign-ins at the synthetic issuer and at the sign-in service.
 `tests/sdk_machine.py DIRECTORY` runs the machine clients, and with `--expiry` also
-waits two minutes for a token to expire. Add names such as `go rust` to check
+waits two minutes for a token to expire. `tests/sdk_web.py DIRECTORY` uses the example
+servers of the web frameworks on port 9000 and takes their names instead. Add names such as `go rust` to check
 only some SDKs.
 
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a
