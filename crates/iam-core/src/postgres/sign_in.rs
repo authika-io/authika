@@ -964,6 +964,9 @@ mod tests {
     use sqlx::postgres::PgConnectOptions;
 
     const URI: &str = "https://app.example.test/return";
+    /// Unoptimized password checks of several tests would exhaust the workers.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     const PASSWORD: &str = "synthetic credential alpha";
     const OTHER: &str = "synthetic credential beta";
     // RFC 7636 Appendix B
@@ -1084,6 +1087,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn complete_flow_and_token_lifecycle() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, web) = (f.on(), f.scope.public("web"));
         let browser = f.browser().await;
@@ -1154,6 +1158,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn codes_work_once_and_only_for_their_request() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, browser) = (f.on(), f.browser().await);
         let (web, other) = (f.scope.public("web"), f.scope.public("other"));
@@ -1220,6 +1225,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn failures_are_uniform_and_budgeted() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let on = f.on();
         let attempt =
@@ -1256,6 +1262,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn password_proofs_stay_in_their_realm() {
+        let _turn = TURN.lock().await;
         let (east, west) = (Fixture::new().await, Fixture::new().await);
         // The same user ID and password revision in both realms.
         let twin = west.scope.subject(east.user.user);
@@ -1281,6 +1288,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn account_changes_end_browsers_and_clients() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let on = f.on();
         let open = async || {
@@ -1347,6 +1355,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn database_clock_ends_idle_and_old_sessions() {
+        let _turn = TURN.lock().await;
         let f = Fixture::new().await;
         let (on, web) = (f.on(), f.scope.public("web"));
         // The guards forbid changing a lifetime, so switch them off to do it.
