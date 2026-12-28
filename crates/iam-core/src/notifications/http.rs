@@ -1,4 +1,4 @@
-//! Minimal HTTPS client for the fixed provider hosts. No redirects, proxies,
+//! Minimal HTTPS client for fixed hosts. No redirects, proxies,
 //! cookies, compression or connection reuse.
 use super::wire::{Timed, Trust};
 use std::{
@@ -47,6 +47,10 @@ impl Https {
     pub fn new(trust: Trust) -> Self {
         Self { trust, port: 443 }
     }
+
+    pub(crate) fn on_port(trust: Trust, port: u16) -> Self {
+        Self { trust, port }
+    }
 }
 
 impl Transport for Https {
@@ -54,7 +58,16 @@ impl Transport for Https {
         let mut wire = Timed::connect(&request.host, self.port, deadline)
             .and_then(|wire| wire.secure(&request.host, &self.trust))
             .map_err(|_| Failure::Unsent)?;
-        exchange(&mut wire, request)
+        if self.port == 443 {
+            return exchange(&mut wire, request);
+        }
+        let mut request = request.clone();
+        request.host = format!("{}:{}", request.host, self.port);
+        let response = exchange(&mut wire, &request);
+        // This copy can hold a password.
+        request.body.fill(0);
+        std::hint::black_box(&request.body);
+        response
     }
 }
 

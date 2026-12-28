@@ -16,6 +16,7 @@ pub mod http;
 pub mod providers;
 pub mod smtp;
 mod wire;
+pub(crate) use wire::valid_host;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Template {

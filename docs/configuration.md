@@ -10,6 +10,7 @@ startup. Diagnostics identify the setting without printing rejected input.
 | `AUTHIKA_DATABASE_URL` | Unset | `postgres://` or `postgresql://` with host, optional nonzero port and a single database name, for example `postgresql://localhost:5432/authika`. |
 | `AUTHIKA_DRAIN_SECONDS` | `5` | Whole seconds from 0 through 60. |
 | `AUTHIKA_EMAIL_FILE` | Unset | Mail account of the [email worker](email-delivery.md). The server ignores it. |
+| `AUTHIKA_LEGACY_FILE` | Unset | Old Keycloak realms whose [accounts move here](first-login.md) at their first sign-in. |
 | `AUTHIKA_MAX_IN_FLIGHT` | `256` | Requests served at once, from 1 through 4096. |
 | `AUTHIKA_METRICS_BIND` | Unset | Loopback address, see [metrics](prometheus.md). |
 | `AUTHIKA_OTLP_ENDPOINT` | Unset | Loopback address, see [tracing](tracing.md). |

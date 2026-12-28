@@ -131,6 +131,6 @@ fn resolve(host: &str, port: u16, deadline: Instant) -> io::Result<Vec<SocketAdd
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
-pub(super) fn valid_host(host: &str) -> bool {
+pub(crate) fn valid_host(host: &str) -> bool {
     host == "localhost" || valid_domain(host)
 }

@@ -7,6 +7,7 @@ pub mod confidential;
 #[cfg(test)]
 mod consistency;
 pub mod email;
+pub mod first_login;
 pub mod grants;
 pub mod migration;
 pub mod organizations;

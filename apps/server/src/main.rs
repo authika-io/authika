@@ -5,12 +5,14 @@ mod config;
 mod correlation;
 mod email;
 mod error;
+mod legacy;
 mod lifecycle;
 mod listener;
 mod metrics;
 mod oidc;
 mod provision;
 mod retention;
+mod settings;
 mod trace;
 
 use admission::Admission;

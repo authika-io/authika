@@ -187,6 +187,8 @@ pub fn link_requested() -> Response {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Reset {
     Ask,
+    /// The old password was right but does not meet the rules here.
+    Weak,
     Different,
     Refused,
     Stale,
@@ -195,6 +197,10 @@ pub enum Reset {
 pub fn reset(realm: &Realm, token: &str, proof: &str, reason: Reset) -> Response {
     let (status, text) = match reason {
         Reset::Ask => (StatusCode::OK, ""),
+        Reset::Weak => (
+            StatusCode::OK,
+            "Your account has moved here. Your old password is too weak, so please choose a new one.",
+        ),
         Reset::Different => (StatusCode::BAD_REQUEST, "The two passwords are not the same."),
         Reset::Refused => (
             StatusCode::BAD_REQUEST,
@@ -222,11 +228,14 @@ pub fn reset(realm: &Realm, token: &str, proof: &str, reason: Reset) -> Response
     document(status, "Choose a new password", &body, None)
 }
 
-pub fn link_ended(realm: &Realm) -> Response {
-    let body = format!(
-        "<p>This link was already used or is too old.</p><p><a href=\"{}/forgot\">Ask for a new one</a></p>",
-        realm.path()
-    );
+pub fn link_ended(realm: &Realm, recovery: bool) -> Response {
+    let mut body = "<p>This link was already used or is too old.</p>".to_owned();
+    if recovery {
+        body += &format!(
+            "<p><a href=\"{}/forgot\">Ask for a new one</a></p>",
+            realm.path()
+        );
+    }
     document(
         StatusCode::BAD_REQUEST,
         "This link no longer works",

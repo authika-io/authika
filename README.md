@@ -34,7 +34,8 @@ Expect `ok`. Stop the server with Ctrl+C. See the [development guide](docs/devel
 for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
 
 The server can also [sign in stored accounts](docs/sign-in-service.md) and
-[email them](docs/email-delivery.md). Both are off by default and not ready for real identities.
+[email them](docs/email-delivery.md) and [move them from Keycloak](docs/first-login.md).
+All of this is off by default and not ready for real identities.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
 

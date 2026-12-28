@@ -17,7 +17,7 @@ impl Secret {
         valid.then(|| Self(value.into())).ok_or(Denied)
     }
 
-    pub(super) fn expose(&self) -> &str {
+    pub(crate) fn expose(&self) -> &str {
         &self.0
     }
 }

@@ -18,15 +18,15 @@ sh tools/migrate.sh
 psql -X -w -c 'TABLE public.authika_migrations'
 ```
 
-The default target is 0008. For a test of the previous release, start with
-an empty database and run `sh tools/migrate.sh 0007`. Run the default command
-to upgrade it. All eight files must be present. The tool supports only these eight
+The default target is 0009. For a test of the previous release, start with
+an empty database and run `sh tools/migrate.sh 0008`. Run the default command
+to upgrade it. All nine files must be present. The tool supports only these nine
 reviewed scripts. It never adopts tables created by manually applying SQL.
 For an untracked development schema, use a separate empty database. Keep the
 original until a maintainer validates a data transition and recovery plan.
 
-The runner snapshots and checksums all eight files. It removes the known
-outer transaction wrapper from the working copies of 0002 through 0008 so all migrations
+The runner snapshots and checksums all nine files. It removes the known
+outer transaction wrapper from the working copies of 0002 through 0009 so all migrations
 and the ledger commit together. Scripts must remain trusted, transactional SQL.
 The wrapper checks do not parse arbitrary SQL. A transaction-scoped advisory
 lock serializes cooperating runners. A lock wait beyond 30 seconds aborts.
@@ -57,6 +57,11 @@ Migration 0008 adds four tables for [email](email-delivery.md). Creating the
 foreign keys briefly blocks writes to `users` and `realms`. The server of this
 version needs it even where email is off. Rerun `deploy/postgres/app-role.sql`
 and, for scheduled retention, `retention-role.sql` before starting it.
+
+Migration 0009 adds two tables for [first sign-in with an old password](first-login.md).
+Creating the foreign keys briefly blocks writes to `users` and `realms`. The
+server of this version needs it even where this is off. Rerun
+`deploy/postgres/app-role.sql` before starting it.
 
 ## Failure and verification
 

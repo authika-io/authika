@@ -34,6 +34,7 @@ jobs:
           cargo build --locked -p authika-server
           python -B tests/sign_in.py
           python -B tests/email_delivery.py
+          python -B tests/first_login.py
           clients=$(mktemp -d)
           bash tests/java-retry.sh
           bash tests/build-sdks.sh "$clients"

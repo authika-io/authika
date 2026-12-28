@@ -284,8 +284,9 @@ class EmailDelivery(unittest.TestCase):
         self.start()
         browser = self.browser
         self.assertNotIn("/forgot", browser.authorize("west").body)
-        for path in ("/realms/west/forgot", "/realms/west/reset?token=" + "A" * 43):
-            self.assertEqual(browser.request("GET", path).status, 404)
+        self.assertEqual(browser.request("GET", "/realms/west/forgot").status, 404)
+        reply = browser.request("GET", "/realms/west/reset?token=" + "A" * 43)
+        self.assertEqual((reply.status, "/forgot" in reply.body), (400, False))
         browser.code("west")
         self.assertEqual(self.states(), [])
         for query in ("", "?token=x", "?token=" + "A" * 43):
@@ -299,7 +300,7 @@ class EmailDelivery(unittest.TestCase):
         self.stack.provision("sender", "west", "off")
         self.stack.provision("sender", "east", "off")
         try:
-            self.assertEqual(self.open(link).status, 404)
+            self.assertEqual(self.open(link).status, 400)
         finally:
             self.stack.provision("sender", "east", "no-reply@example.test", "East & Co")
         self.assertEqual(self.open(link).status, 200)

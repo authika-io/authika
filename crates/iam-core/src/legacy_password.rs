@@ -8,10 +8,13 @@ use crate::{
 };
 use std::{
     future::Future,
+    ops::Deref,
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
+
+pub mod keycloak;
 
 /// Evidence older than this cannot create or select an account.
 pub const FRESHNESS: Duration = Duration::from_secs(30);
@@ -71,6 +74,21 @@ impl Endpoint {
             verifier,
             issuer: issuer.into(),
             url: format!("{issuer}{path}"),
+        })
+    }
+
+    /// A real Keycloak realm. The realm's administrator names it in
+    /// `legacy_sources`, which also turns it off. Any HTTPS host is possible,
+    /// so call this only with the operator's own configuration.
+    pub fn keycloak(realm: Uuid, verifier: Uuid, issuer: &str) -> Result<Self, Refused> {
+        if realm.is_nil() || verifier.is_nil() || keycloak::split(issuer).is_none() {
+            return Err(Refused::Invalid);
+        }
+        Ok(Self {
+            realm,
+            verifier,
+            issuer: issuer.into(),
+            url: format!("{issuer}/protocol/openid-connect/token"),
         })
     }
 
@@ -159,21 +177,21 @@ impl Evidence {
     }
 }
 
-pub struct Validator<'a, T> {
+pub struct Validator<L, T> {
     endpoint: Endpoint,
     transport: T,
-    limiter: &'a Limiter,
+    limiter: L,
     client: Uuid,
     timeout: Duration,
     slots: Semaphore,
 }
 
-impl<'a, T: Transport> Validator<'a, T> {
+impl<L: Deref<Target = Limiter>, T: Transport> Validator<L, T> {
     /// Share the realm's own limiter. Keep one instance per process and realm.
     pub fn new(
         endpoint: Endpoint,
         transport: T,
-        limiter: &'a Limiter,
+        limiter: L,
         client: Uuid,
         timeout: Duration,
         concurrency: usize,
@@ -193,6 +211,10 @@ impl<'a, T: Transport> Validator<'a, T> {
             timeout,
             slots: Semaphore::new(concurrency),
         })
+    }
+
+    pub fn issuer(&self) -> &str {
+        &self.endpoint.issuer
     }
 
     /// One attempt, one request, one deadline. The password is dropped on return.
@@ -350,14 +372,14 @@ mod tests {
         fake: &'a Fake,
         limiter: &'a Limiter,
         slots: usize,
-    ) -> Validator<'a, &'a Fake> {
+    ) -> Validator<&'a Limiter, &'a Fake> {
         let timeout = Duration::from_millis(50);
         Validator::new(endpoint(), fake, limiter, CLIENT, timeout, slots)
             .ok()
             .unwrap()
     }
 
-    async fn check(v: &Validator<'_, &Fake>, login: &str, password: &str) -> Option<Refused> {
+    async fn check(v: &Validator<&Limiter, &Fake>, login: &str, password: &str) -> Option<Refused> {
         v.verify(RealmState::Active, login, Password::new(password.into()))
             .await
             .err()
