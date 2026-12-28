@@ -16,12 +16,16 @@ from sdk_live import exercise, local_issuer
 from tools.api import contract
 
 
-def commands(root):
-    """Map each SDK to its sign-in and administration runners."""
+def java_command(root):
     java = root / "java/target"
     repo = Path(os.environ.get("MAVEN_REPO_LOCAL", Path.home() / ".m2/repository"))
     nimbus = repo / "com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.jar"
-    classpath = ["java", "-cp", f"{java}/classes:{java}/test-classes:{nimbus}"]
+    return ["java", "-cp", f"{java}/classes:{java}/test-classes:{nimbus}"]
+
+
+def commands(root):
+    """Map each SDK to its sign-in and administration runners."""
+    classpath = java_command(root)
     result = {
         "node": (["node", root / "node/live.mjs"], ["node", root / "node/live-admin.mjs"]),
         "python": ([sys.executable, "-B", root / "python/live.py"],
@@ -33,6 +37,20 @@ def commands(root):
     if (root / "rust").exists():
         examples = root / "rust/target/debug/examples"
         result["rust"] = [examples / "live"], [examples / "live_admin"]
+    return result
+
+
+def case_commands(root):
+    """Map each SDK to the runner that reports the outcome of given sign-ins."""
+    result = {
+        "node": ["node", root / "node/cases.mjs"],
+        "python": [sys.executable, "-B", root / "python/cases.py"],
+        "go": [root / "go/cases"],
+        "php": ["php", root / "php/tests/cases.php"],
+        "java": java_command(root) + ["io.authika.Cases"],
+    }
+    if (root / "rust").exists():
+        result["rust"] = [root / "rust/target/debug/examples/cases"]
     return result
 
 

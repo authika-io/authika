@@ -1,7 +1,8 @@
-# API specifications and SDK contract (#156, #157, #158)
+# API specifications and SDK contract (#156, #157, #158, #457, #458)
 
-Refs #7. This covers the synthetic loopback services only. No API here is
-stable, and human security review is required before extending it.
+Refs #7. The specifications cover the synthetic loopback services only. The
+sign-in rules also apply to the [sign-in service](sign-in-service.md). No API
+here is stable, and human security review is required before production use.
 
 ## Specifications
 
@@ -35,19 +36,54 @@ time. It covers the shared constants of the admin clients: endpoint, formats,
 page limit, retryable operations and error codes. The clients themselves are
 written by hand and reviewed in their repositories.
 
-## Signing keys
+## Sign-in rules
 
-Every backend SDK applies the same rules to a realm's `/keys`:
+The backend SDKs for Node.js, Python, Go, PHP, Java and Rust give the same answer
+to the same input. The rules follow OpenID Connect Core and RFC 7517, but accept
+only what Authika itself sends. `tests/sdk_cases.json` holds them as shared
+cases. A new rule needs a case there and a change in every SDK.
 
-- Accept one or two public RSA keys for RS256 with distinct key IDs, because
-  a [rotation](oidc-demo.md) publishes both for 180 seconds. Reject the whole
-  set if any member is unexpected.
+**Configuration.** One client serves one issuer and one audience. The issuer is
+HTTPS, or HTTP on `127.0.0.1` or `[::1]`, without user, query, dot segment or
+trailing slash. A separate demo constructor accepts only the two synthetic
+issuers on port 8081.
+
+**Discovery.** `/.well-known/openid-configuration` below the issuer must return
+200 with exactly the configured `issuer`. `jwks_uri` and `userinfo_endpoint` must
+lie below the issuer. A valid document is kept for the life of the client, so
+restart applications when endpoints move. A failure means `unavailable`, and the
+next attempt waits five seconds.
+
+**Signing keys.**
+
+- Accept up to three RSA keys with distinct key IDs, because the sign-in service
+  publishes the previous, active and next key. The modulus has 2048 to 4096 bits
+  and the exponent is 65537. `alg`, `use` and `key_ops` may be absent, but must
+  allow RS256 verification when present. Ignore other fields.
+- Reject the whole set when any key breaks a rule or has private members.
 - Keep keys for 60 seconds. Start lookups at most every five seconds, also for
-  unknown key IDs, and share one lookup between concurrent callers.
-- Keep unexpired keys during an outage. Replace them after any answer, so an
-  empty or malformed set fails closed.
-- Check issuer, sole audience, nonce, subject, issue time and a lifetime of
-  at most 120 seconds. Never select an issuer or key source from a token.
+  unknown key IDs, and share one lookup between concurrent callers. PHP shares it
+  only as far as its cache store allows.
+- HTTP 200 is an answer and replaces the keys, so an empty, malformed or too large
+  set fails closed. Everything else is an outage and leaves unexpired keys usable.
+
+**ID token.** At most 8192 characters. The header holds exactly `alg` RS256, `typ`
+JWT and a known `kid`. Issuer and nonce match exactly. The audience is the client
+alone, as text or as a list with one entry. The subject is text of 1 to 256
+characters. The token is valid for at most 300 seconds, has not expired and was
+issued at most 60 seconds in the future, because clocks differ. The same limit
+applies to `nbf` when it is present. Ignore unknown claims. Never select an issuer or key source from a token.
+
+**Session.** Send the access token to UserInfo only after the ID token passed. The
+subject must be the same. Ignore other fields. HTTP 401 and 403, and a 200 without
+that subject, mean `denied`. Everything else means `unavailable`.
+
+**Result.** A sign-in returns issuer and subject. The two failures are `denied`
+and `unavailable`, without tokens or answers in the message. One callback allows
+one attempt.
+
+**Requests.** One limit of at most ten seconds covers a whole request. There are no
+redirects, proxies or retries. Answers are at most 16 KiB.
 
 An emergency revocation can take up to 60 seconds to reach a verifier that
 sees no unknown key. Restart verifiers when that is too long.
@@ -61,6 +97,8 @@ sees no unknown key. Restart verifiers when that is too long.
   it is null. Clients reject pages that do not advance.
 - Try reads and listings at most three times, only after `unavailable`. Send
   writes once, because a lost response leaves the outcome unknown.
+- The time limit is at most ten seconds for each whole request. The wait before
+  the second attempt is at most one second and doubles before the third.
 - Report a stable error code without the request, response or credential.
 
 ## Checks
@@ -75,9 +113,14 @@ cargo build --locked --example oidc --example admin
 python -B tests/admin_api.py
 ```
 
+`tests/sdk_cases.py DIRECTORY` runs the shared cases against a fake issuer.
+`tests/sdk_sign_in.py DIRECTORY` uses every SDK with the real sign-in service: both
+realms, foreign tokens, a rotation with three keys, sign-out and an outage. It
+needs the programs of `tests/sign_in.py`. Add names such as `go rust` to check
+only some SDKs.
+
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a
 rotating issuer and the administration example, and compares their generated
 files. `tests/build-sdks.sh` prepares them. The SDK workflow runs this check
-against the commits in `tests/sdk.lock`. The Rust pin is for the
-[plugin SDK compatibility test](plugin-runtime.md). The Rust backend client
-runs its own repository tests outside this six-client integration suite.
+against the commits in `tests/sdk.lock`. The Rust pin also
+serves the [plugin SDK compatibility test](plugin-runtime.md).

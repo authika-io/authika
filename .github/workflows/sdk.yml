@@ -41,3 +41,5 @@ jobs:
           bash tests/build-sdks.sh "$clients"
           python -B tests/sdk_live.py "$clients"
           python -B tests/sdk_contract_live.py "$clients"
+          python -B tests/sdk_cases.py "$clients"
+          python -B tests/sdk_sign_in.py "$clients"

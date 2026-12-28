@@ -170,6 +170,8 @@ Argon2id work and get the same answer as a wrong password.
 
 ## Verification
 
+[`tests/sdk_sign_in.py`](sdk-contract.md) uses the six backend SDKs with this service.
+
 `python3 -B tests/sign_in.py` starts PostgreSQL with verified TLS, the
 application role and the real server. It covers the flow, forged and stale
 forms, uniform failures and their timing, a password flood, token rules,
