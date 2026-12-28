@@ -18,15 +18,15 @@ sh tools/migrate.sh
 psql -X -w -c 'TABLE public.authika_migrations'
 ```
 
-The default target is 0006. For a test of the previous release, start with
-an empty database and run `sh tools/migrate.sh 0005`. Run the default command
-to upgrade it. All six files must be present. The tool supports only these six
+The default target is 0007. For a test of the previous release, start with
+an empty database and run `sh tools/migrate.sh 0006`. Run the default command
+to upgrade it. All seven files must be present. The tool supports only these seven
 reviewed scripts. It never adopts tables created by manually applying SQL.
 For an untracked development schema, use a separate empty database. Keep the
 original until a maintainer validates a data transition and recovery plan.
 
-The runner snapshots and checksums all six files. It removes the known
-outer transaction wrapper from the working copies of 0002 through 0006 so all migrations
+The runner snapshots and checksums all seven files. It removes the known
+outer transaction wrapper from the working copies of 0002 through 0007 so all migrations
 and the ledger commit together. Scripts must remain trusted, transactional SQL.
 The wrapper checks do not parse arbitrary SQL. A transaction-scoped advisory
 lock serializes cooperating runners. A lock wait beyond 30 seconds aborts.
@@ -48,6 +48,10 @@ ends browser sessions when an account is disabled. It only adds objects, but
 creating the foreign keys and the trigger briefly blocks writes to `users`,
 `auth_sessions` and `client_redirects`. Apply it and rerun both scripts in
 `deploy/postgres` before starting a server or retention run of this version.
+
+Migration 0007 adds [client secrets](sign-in-service.md) and sign-out addresses. It
+adds two tables and an optional column to `session_grants`, which briefly
+blocks writes to that table and `public_clients`. Rerun `deploy/postgres/app-role.sql` afterwards.
 
 ## Failure and verification
 

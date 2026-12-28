@@ -37,7 +37,7 @@ ledger='SELECT version,sha256,applied_at FROM authika_migrations ORDER BY versio
 before=$(sql fresh -c "$ledger")
 migrate fresh
 test "$(sql fresh -c "$ledger")" = "$before"
-test "$(sql fresh -c 'SELECT count(*) FROM authika_migrations')" = 6
+test "$(sql fresh -c 'SELECT count(*) FROM authika_migrations')" = 7
 expect_failure 'Migration checksum, order or target mismatch' fresh 0001
 docker exec "$id" sh -c 'echo "-- edited" >> /tmp/migrations/0001_realms.sql'
 expect_failure 'Migration checksum, order or target mismatch' fresh
@@ -70,8 +70,10 @@ migrate previous 0004
 test "$(sql previous -c "SELECT to_regclass('auth_sessions_open_user') IS NOT NULL AND to_regclass('privacy_holds') IS NULL")" = t
 migrate previous 0005
 test "$(sql previous -c "SELECT to_regclass('privacy_holds') IS NOT NULL AND to_regclass('user_passwords') IS NULL")" = t
+migrate previous 0006
+test "$(sql previous -c "SELECT to_regclass('user_passwords') IS NOT NULL AND to_regclass('client_secrets') IS NULL")" = t
 migrate previous
-test "$(sql previous -c "SELECT to_regclass('user_passwords') IS NOT NULL")" = t
+test "$(sql previous -c "SELECT to_regclass('client_secrets') IS NOT NULL")" = t
 # Replacing the function must keep it closed to other roles.
 test "$(sql previous -c "SELECT count(*) FROM pg_proc p, aclexplode(p.proacl) a WHERE p.proname='change_session' AND a.grantee=0")" = 0
 test "$(sql previous -c 'SELECT slug,state FROM realms')" = 'seed|disabled'

@@ -48,12 +48,12 @@ the OAuth 2.0 security best current practice. Protocol gaps are listed in the
 
 | ID | Requirement | Evidence | Status | Remaining work |
 |---|---|---|---|---|
-| ABUSE-01 | Answer unknown, foreign and spent identifiers alike | `tests/oidc_abuse.py::enumeration` | partial | Compare response times on the real login path |
+| ABUSE-01 | Answer unknown, foreign and spent identifiers alike | `tests/oidc_abuse.py::enumeration`, `tests/sign_in.py::test_failed_passwords_look_alike` | tested | None |
 | ABUSE-02 | Bound failed token requests per client and realm | `tests/oidc_abuse.py::stuffing`, `crates/iam-core/src/rate_limit/failures.rs::scope_capacity_and_missing_risk_fail_before_verification` | tested | None |
 | ABUSE-03 | Share failure budgets across replicas | `crates/iam-core/src/postgres/attempts.rs::cross_node_failures` | tested | None |
 | ABUSE-04 | Run abuse checks before password hashing | `crates/iam-core/src/accounts.rs::policy_and_abuse_checks_precede_hashing` | tested | None |
 | ABUSE-05 | Contain floods to one realm | `tests/oidc_abuse.py::pending_codes`, `tests/oidc_abuse.py::stuffing` | tested | None |
-| ABUSE-06 | Reject oversized bodies and survive stalled clients | `tests/oidc_abuse.py::resources`, `apps/server/src/listener.rs::slow_and_silent_clients_are_disconnected` | partial | Add a body read deadline with the first server route that accepts a body |
+| ABUSE-06 | Reject oversized bodies and survive stalled clients | `tests/oidc_abuse.py::resources`, `apps/server/src/listener.rs::slow_and_silent_clients_are_disconnected`, `tests/sign_in.py::test_slow_large_and_foreign_bodies` | tested | None |
 | ABUSE-07 | Reject replayed MFA, recovery and step-up proofs | `crates/iam-core/src/mfa_recovery.rs::simultaneous_redemption_has_one_winner`, `crates/iam-core/src/step_up.rs::exact_binding_freshness_and_single_use`, `crates/iam-core/tests/authenticators/passkey.rs::signed_assertion_has_one_winner` | tested | None |
 
 ## Cryptography and keys

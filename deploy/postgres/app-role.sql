@@ -1,4 +1,4 @@
--- Run as the migration owner after migrations 0001-0006. Create the login role
+-- Run as the migration owner after migrations 0001-0007. Create the login role
 -- separately and set its password through your secret manager.
 -- Pass the role with: psql -v app=authika_app -f deploy/postgres/app-role.sql
 BEGIN;
@@ -10,6 +10,8 @@ GRANT SELECT, INSERT ON public_clients, client_redirects TO :"app";
 -- FOR SHARE and FOR UPDATE row locks need an update privilege.
 GRANT UPDATE (state) ON public_clients TO :"app";
 GRANT SELECT, INSERT, UPDATE ON user_passwords, browser_sessions, session_grants, refresh_tokens, sign_in_budgets TO :"app";
+GRANT SELECT, INSERT, UPDATE ON client_secrets TO :"app";
+GRANT SELECT, INSERT ON client_logout_redirects TO :"app";
 GRANT SELECT ON active_identities, active_sessions TO :"app";
 GRANT EXECUTE ON FUNCTION change_session(uuid, uuid, uuid, text, bigint, boolean) TO :"app";
 COMMIT;

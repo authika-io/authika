@@ -37,6 +37,17 @@ Install the [pinned client packages](../tests/sdk-requirements.txt) first.
 | `prompt-none` | A silent request returns a code or an error | Core 3.1.2.1 | gap |
 | `confidential-client` | The default mode offers client_secret_basic | Core 9 | gap |
 
+## State of the sign-in service
+
+The [sign-in service](sign-in-service.md) closes every gap of the example. Its
+[end-to-end test](../tests/sign_in.py) checks each one except `issuer-https`,
+which depends on the deployment. The test uses loopback HTTP.
+
+One decision is open. The service requires PKCE from every client. If the
+suite's basic plan sends no code challenge, its requests will be refused. Check
+this in a first uncertified run. Allowing confidential clients without PKCE
+would change [ADR 0003](adr/0003-protocol-security.md).
+
 ## Closing the gaps
 
 The example rejects missing and unknown parameters on purpose, so mistakes in

@@ -2,6 +2,7 @@
 //! docs/sign-in-service.md describes the flow and its limits.
 mod authorize;
 mod form;
+mod logout;
 mod page;
 mod token;
 
@@ -192,6 +193,9 @@ async fn cross_origin(request: Request, next: Next) -> Response {
 
 const CACHED: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "public, max-age=300")];
 
+/// Applications with a secret use one of the first two.
+const METHODS: [&str; 3] = ["client_secret_basic", "client_secret_post", "none"];
+
 async fn discover(Extension(realm): Extension<Realm>) -> Response {
     let issuer = realm.issuer();
     let document = json!({
@@ -206,8 +210,9 @@ async fn discover(Extension(realm): Extension<Realm>) -> Response {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["RS256"],
-        "token_endpoint_auth_methods_supported": ["none"],
-        "revocation_endpoint_auth_methods_supported": ["none"],
+        "end_session_endpoint": format!("{issuer}/logout"),
+        "token_endpoint_auth_methods_supported": METHODS,
+        "revocation_endpoint_auth_methods_supported": METHODS,
         "code_challenge_methods_supported": ["S256"],
         "scopes_supported": ["openid", "profile"],
         "claims_supported": ["iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "preferred_username"],
@@ -248,7 +253,7 @@ pub fn routes(settings: SignInSettings) -> Result<Router, &'static str> {
     let pages = Router::new()
         .route("/authorize", get(authorize::get).post(authorize::post))
         .route("/sign-in", post(authorize::sign_in))
-        .route("/logout", get(authorize::confirm).post(authorize::sign_out));
+        .route("/logout", get(logout::get).post(logout::post));
     let realm = open
         .merge(pages)
         .route_layer(from_fn_with_state(service, resolve))

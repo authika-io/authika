@@ -27,11 +27,11 @@ This table covers the M0 issues open on 2026-12-27.
 
 | Issue | Built | Needed before closing |
 |---|---|---|
-| #283 OIDC conformance | [Pre-check](oidc-conformance.md) with 11 passes and 8 published gaps | An HTTPS issuer, closed gaps and a run of the official suite |
+| #283 OIDC conformance | [Pre-check](oidc-conformance.md) of the example with 8 gaps, which the [sign-in service](sign-in-service.md) closes | A public HTTPS issuer and a run of the official suite |
 | #284 OAuth review | Mapping to RFC 9700 with downgrade, replay and redirect tests | Decisions on two open controls and an independent review |
 | #285 Cryptography review | [Inventory and five findings](security/cryptography.md) | A qualified reviewer and a managed signer |
 | #286 Tenant isolation audit | Eight mapped boundaries with negative tests | Verification by someone independent |
-| #287 Authentication abuse | Enumeration, forgery, flooding and stalled client tests, plus a header read deadline in the server | A full timing comparison on the [sign-in service](sign-in-service.md), which now has a body deadline |
+| #287 Authentication abuse | Enumeration, timing, forgery, flooding and stalled client tests, including the [sign-in service](sign-in-service.md), with header and body deadlines | Independent review |
 | #288 Dependency audit | Provenance, license and build checks. The project owner holds all [exceptions](security/supply-chain.md) until 2027-06-30. | None, closed on 2026-12-27 |
 | #294 Key recovery | Lost, revoked and interrupted key tests | Merge review |
 | #298 Incident response | [Procedure and tabletop](security/incident-response.md) | Named responders and an observed exercise |

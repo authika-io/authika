@@ -101,7 +101,13 @@ pub fn sign_in(
     document(status, "Sign in", &body, Some(target))
 }
 
-pub fn confirm_sign_out(realm: &Realm, proof: &str, notice: Notice) -> Response {
+pub fn confirm_sign_out(
+    realm: &Realm,
+    query: &str,
+    proof: &str,
+    target: Option<&str>,
+    notice: Notice,
+) -> Response {
     let status = if notice == Notice::None {
         StatusCode::OK
     } else {
@@ -109,12 +115,13 @@ pub fn confirm_sign_out(realm: &Realm, proof: &str, notice: Notice) -> Response 
     };
     let body = format!(
         "<p>This ends your session here and in every application you opened from this browser.</p>\
-         <form method=\"post\" action=\"{}/logout\">\
+         <form method=\"post\" action=\"{}/logout?{}\">\
          <input type=\"hidden\" name=\"proof\" value=\"{}\"><button>Sign out</button></form>",
         realm.path(),
+        escape(query),
         escape(proof),
     );
-    document(status, "Sign out", &body, None)
+    document(status, "Sign out", &body, target)
 }
 
 pub fn signed_out() -> Response {

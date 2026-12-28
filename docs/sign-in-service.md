@@ -8,7 +8,7 @@ server. It is built in three steps so that each one can be reviewed.
 |---|---|---|
 | 1 | [Migration 0006](../migrations/0006_sign_in.sql) and the [storage adapter](../crates/iam-core/src/postgres/sign_in.rs) | Built |
 | 2 | Hosted [sign-in page and OpenID Connect endpoints](../apps/server/src/oidc.rs) in the server | Built, off by default |
-| 3 | Clients with a secret, the open [conformance gaps](oidc-conformance.md) and login abuse tests | Planned |
+| 3 | [Clients with a secret](../migrations/0007_client_access.sql), sign-out started by an application, login abuse tests | Built |
 
 **Do not use it for real identities yet.** The code has had no independent
 security review, and no managed signer has been selected as
@@ -58,10 +58,10 @@ All paths start with `/realms/{realm}`. An unknown or disabled realm answers 404
 | `/.well-known/openid-configuration`, `/keys` | Metadata and public keys, cached for five minutes |
 | `/authorize` | Starts sign-in, with GET or POST |
 | `/sign-in` | Receives the form of the hosted page |
-| `/token` | Exchanges a code or a refresh token |
+| `/token` | Exchanges a code or a refresh token. Clients with a secret authenticate here |
 | `/userinfo` | Subject, plus `preferred_username` with the `profile` scope |
 | `/revoke` | Ends the client session of a token |
-| `/logout` | Asks, then ends the browser session |
+| `/logout` | Ends the browser session and can return to the application |
 
 - Only an exact registered client and callback ever receive a redirect.
 - `prompt=none`, `prompt=login` and `max_age` are supported. Unknown
@@ -72,6 +72,32 @@ All paths start with `/realms/{realm}`. An unknown or disabled realm answers 404
   `__Host-` prefix.
 - Scripts from any origin may call the API endpoints, never the pages.
 - A request body must arrive within 5 seconds and fit in 16 KiB.
+
+## Clients with a secret
+
+`authika-server provision secret demo web` prints a new random secret once and
+stores only its digest. From then on this client must send it with every
+token, refresh and revocation request, in the `Authorization: Basic` header or
+as `client_secret` in the body. PKCE stays required.
+
+Run the command again to rotate. The replaced secret works for five more
+minutes. After a leak, run it twice. A client with a secret cannot become
+public again. Browser and mobile applications cannot keep a secret, so leave
+them without one.
+
+## Sign-out
+
+An application may send the browser to `/logout` with `id_token_hint`,
+`client_id`, `post_logout_redirect_uri` and `state`. Register each return
+address first with `authika-server provision logout demo web ADDRESS`.
+
+- With an ID token of the person who is signed in, sign-out happens at once.
+  Expired ID tokens count.
+- Without one, or with the token of someone else, the page asks first.
+- A wrong client, token or address gives an error page and ends nothing.
+
+Applications are not told when a session ends elsewhere. They notice at the
+next refresh or UserInfo request.
 
 ## Signing keys
 
@@ -93,6 +119,8 @@ managed signer stays a condition for production.
 | `browser_sessions` | One signed-in browser | Digest of the cookie secret |
 | `session_grants` | Code, request binding and current access token of a client session | Digests |
 | `refresh_tokens` | Current and spent refresh tokens | Digests |
+| `client_secrets` | Current and replaced client secret | Digests |
+| `client_logout_redirects` | Return addresses after sign-out | None needed |
 | `sign_in_budgets` | Attempt counts | Bucket number instead of a login name |
 
 `auth_sessions` stays the authority on whether a client session is valid, so
@@ -131,9 +159,10 @@ Argon2id work and get the same answer as a wrong password.
 
 ## Known limits
 
-- Clients cannot hold a secret, and `/logout` does not return to the application.
+- PKCE is required for every client, which some server-side libraries do not send.
 - There is no second factor, recovery or self-registration.
 - Passwords are not compared with a list of breached ones.
+- There is no front-channel or back-channel logout.
 - Accounts and applications can only be created with the command above. It has
   no audit trail.
 
@@ -141,14 +170,16 @@ Argon2id work and get the same answer as a wrong password.
 
 `python3 -B tests/sign_in.py` starts PostgreSQL with verified TLS, the
 application role and the real server. It covers the flow, forged and stale
-forms, uniform failures, token rules, realm separation, slow bodies, key
-rotation, an outage and the privacy of the log. Build the server first and
+forms, uniform failures and their timing, a password flood, token rules,
+client secrets, sign-out, realm separation, slow bodies, key rotation, an
+outage and the privacy of the log. Build the server first and
 install the [pinned packages](../tests/sdk-requirements.txt).
 
 
 Apply all migrations to a disposable PostgreSQL 17 on 127.0.0.1, set
 `AUTHIKA_TEST_DATABASE_URL` and run
-`cargo test --locked -p iam-core --lib postgres::sign_in:: -- --ignored`.
+`cargo test --locked -p iam-core --lib postgres::sign_in:: -- --ignored`, then
+the same for `postgres::client_access::`.
 The tests cover the full flow, replay and races through two connections, realm
 separation, uniform failures, budgets, account changes and expiry.
 `bash tests/postgres/upgrade.sh` checks the migration and

@@ -1,6 +1,7 @@
-//! `authika-server provision` creates realms, public clients and accounts.
+//! `authika-server provision` creates realms, clients and accounts.
 //! For operators with the application's database role. There is no admin API yet.
 use crate::config::Config;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use iam_core::{
     organization::RealmUser,
     password_policy::Screening,
@@ -14,7 +15,8 @@ use iam_core::{
 use std::io::{BufRead, Read};
 use uuid::Uuid;
 
-const USAGE: &str = "Expected provision realm SLUG, provision client SLUG CLIENT CALLBACK \
+const USAGE: &str = "Expected provision realm SLUG, provision client SLUG CLIENT CALLBACK, \
+                     provision secret SLUG CLIENT, provision logout SLUG CLIENT ADDRESS \
                      or provision password SLUG LOGIN with the password on standard input";
 const MINIMUM: usize = 15;
 
@@ -55,9 +57,9 @@ fn read_password() -> Result<String, &'static str> {
 pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static str> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let (kind, slug) = match arguments[..] {
-        [kind @ "realm", slug] | [kind @ "client", slug, _, _] | [kind @ "password", slug, _] => {
-            (kind, slug)
-        }
+        [kind @ "realm", slug]
+        | [kind @ ("client" | "logout"), slug, _, _]
+        | [kind @ ("password" | "secret"), slug, _] => (kind, slug),
         _ => return Err(USAGE),
     };
     let slug = RealmSlug::parse(slug).map_err(|_| "Invalid realm name")?;
@@ -85,14 +87,36 @@ pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static 
         repository: &repository,
         scope,
     };
-    if kind == "client" {
+    if kind != "password" {
         let client =
             PublicClient::parse(service.realm(), "public", arguments[2]).map_err(stored)?;
-        repository
-            .register_client(scope, client, arguments[3])
-            .await
-            .map_err(stored)?;
-        println!("Created");
+        let refused = |failure| match failure {
+            Failure::Denied => {
+                "The client is missing or disabled, or the address is invalid or already registered"
+            }
+            Failure::Unavailable => "The database is unavailable or not migrated",
+        };
+        match kind {
+            "client" => {
+                repository
+                    .register_client(scope, client, arguments[3])
+                    .await
+                    .map_err(stored)?;
+                println!("Created");
+            }
+            "logout" => {
+                service
+                    .add_logout_redirect(client, arguments[3])
+                    .await
+                    .map_err(refused)?;
+                println!("Created");
+            }
+            _ => {
+                let secret = service.rotate_secret(client).await.map_err(refused)?;
+                // The only copy. A previous secret keeps working for five minutes.
+                println!("{}", URL_SAFE_NO_PAD.encode(secret.into_bytes()));
+            }
+        }
         return Ok(());
     }
     let login = arguments[2];
