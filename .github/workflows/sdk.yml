@@ -13,7 +13,7 @@ jobs:
       - name: Install pinned demo verifier in a disposable environment
         run: |
           python3.12 -m venv "$RUNNER_TEMP/sdk"
-          "$RUNNER_TEMP/sdk/bin/python" -m pip install --only-binary=:all: --require-hashes -r tests/sdk-requirements.txt
+          "$RUNNER_TEMP/sdk/bin/python" -m pip install --only-binary=:all: --require-hashes -r tests/sdk-requirements.txt -r tests/sdk-web-requirements.txt
       - name: Test clients against both local realms
         run: |
           source "$RUNNER_TEMP/sdk/bin/activate"
@@ -43,3 +43,6 @@ jobs:
           python -B tests/sdk_contract_live.py "$clients"
           python -B tests/sdk_cases.py "$clients"
           python -B tests/sdk_sign_in.py "$clients"
+          python -B tests/sdk_flow.py "$clients"
+          python -B tests/sdk_machine.py "$clients"
+          python -B tests/sdk_web.py "$clients"
