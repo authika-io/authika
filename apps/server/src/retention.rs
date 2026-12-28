@@ -56,6 +56,7 @@ mod tests {
             realms: 3,
             removed: Removed {
                 sessions: 2,
+                browsers: 4,
                 accounts: 1,
             },
             failed: vec![],

@@ -50,6 +50,8 @@ fn denied<E>(_: E) -> Failure {
 
 /// Proof of a password check. It becomes useless when the password changes.
 pub struct Authenticated {
+    /// Realms may reuse a user ID, so the proof counts in one realm only.
+    realm: Uuid,
     user: Uuid,
     revision: i64,
 }
@@ -336,11 +338,18 @@ impl SignIn<'_> {
         .execute(&self.repository.pool)
         .await
         .map_err(unavailable)?;
-        Ok(Authenticated { user, revision })
+        Ok(Authenticated {
+            realm: self.scope.0,
+            user,
+            revision,
+        })
     }
 
     /// Start a browser session with a fresh secret. Never reuse an earlier one.
     pub async fn open_browser(&self, proof: Authenticated) -> Result<Delivery, Failure> {
+        if proof.realm != self.scope.0 {
+            return Err(Failure::Denied);
+        }
         let (digest, delivery) = secret()?;
         let opened = sqlx::query(
             "INSERT INTO browser_sessions(realm_id,browser_id,user_id,token_digest,
@@ -1073,6 +1082,31 @@ mod tests {
         }
         f.repo.pool.close().await;
         assert_eq!(attempt("alice", PASSWORD).await, Some(Failure::Unavailable));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn password_proofs_stay_in_their_realm() {
+        let (east, west) = (Fixture::new().await, Fixture::new().await);
+        // The same user ID and password revision in both realms.
+        let twin = west.scope.subject(east.user.user);
+        west.repo
+            .create_user(west.scope, twin, "twin")
+            .await
+            .unwrap();
+        west.on()
+            .set_password(twin, 15, OTHER.into(), clear)
+            .await
+            .unwrap();
+        let proof = || async {
+            east.on()
+                .authenticate("alice", PASSWORD.into())
+                .await
+                .unwrap()
+        };
+        let crossed = west.on().open_browser(proof().await).await;
+        assert_eq!(crossed.err(), Some(Failure::Denied));
+        assert!(east.on().open_browser(proof().await).await.is_ok());
     }
 
     #[tokio::test]

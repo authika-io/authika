@@ -40,7 +40,18 @@ pub struct Operator {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Removed {
     pub sessions: u64,
+    /// Old browser sessions. Those of an erased account are not counted.
+    pub browsers: u64,
     pub accounts: u64,
+}
+
+impl Removed {
+    /// Whether a batch of `limit` accounts per step may have left work behind.
+    /// Every account in the first step loses at least one session of any kind.
+    fn full(&self, limit: u16) -> bool {
+        let limit = u64::from(limit);
+        self.accounts >= limit || self.sessions + self.browsers >= limit
+    }
 }
 
 /// Result of one scheduled run over all assigned realms.
@@ -144,7 +155,11 @@ async fn erase(
     .execute(&mut **tx)
     .await
     .map_err(internal)?;
-    Ok(Removed { sessions, accounts })
+    Ok(Removed {
+        sessions,
+        browsers: 0,
+        accounts,
+    })
 }
 
 impl RealmRepository {
@@ -390,8 +405,7 @@ impl RealmRepository {
                 Ok(removed) => {
                     retries = 0;
                     // Drain a backlog without a tight loop or accumulating missed ticks.
-                    if removed.accounts >= u64::from(limit) || removed.sessions >= u64::from(limit)
-                    {
+                    if removed.full(limit) {
                         Duration::from_secs(1)
                     } else {
                         period
@@ -476,9 +490,9 @@ impl RealmRepository {
                 Ok(Some(removed)) => {
                     retries = 0;
                     total.sessions += removed.sessions;
+                    total.browsers += removed.browsers;
                     total.accounts += removed.accounts;
-                    let limit = u64::from(limit);
-                    if removed.accounts < limit && removed.sessions < limit {
+                    if !removed.full(limit) {
                         return Ok(());
                     }
                 }
@@ -567,7 +581,7 @@ impl RealmRepository {
         .map_err(internal)?
         .rows_affected();
         // A browser session stays while a client session still refers to it.
-        sqlx::query(
+        let browsers = sqlx::query(
             "DELETE FROM browser_sessions b WHERE b.realm_id=$1 AND b.user_id=ANY($2)
              AND b.expires_at + $3*interval '1 day' <= statement_timestamp()
              AND NOT EXISTS (SELECT 1 FROM session_grants g WHERE g.realm_id=b.realm_id
@@ -580,7 +594,8 @@ impl RealmRepository {
         .bind(days)
         .execute(&mut *tx)
         .await
-        .map_err(internal)?;
+        .map_err(internal)?
+        .rows_affected();
         let due: Vec<Uuid> = sqlx::query_scalar(
             "SELECT u.id FROM users u JOIN privacy_erasures e ON e.realm_id=u.realm_id AND e.user_id=u.id
              WHERE u.realm_id=$1 AND u.state='disabled' AND e.due_at <= statement_timestamp()
@@ -607,6 +622,7 @@ impl RealmRepository {
         tx.commit().await.map_err(internal)?;
         Ok(Removed {
             sessions: sessions + erased.sessions,
+            browsers,
             accounts: erased.accounts,
         })
     }
@@ -981,6 +997,54 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+    async fn sweep_drains_mixed_session_backlogs() {
+        let f = fixture().await;
+        let (repo, scope) = (&f.repo, f.scope);
+        repo.set_retention(scope, f.requests, 30, 1).await.unwrap();
+        repo.assign_scheduler(scope, f.requests, Some(Uuid::new_v4()))
+            .await
+            .unwrap();
+        // Six accounts, alternately with an old browser and an old client session.
+        f.sql(
+            "WITH people AS (
+               INSERT INTO users(realm_id,id,login)
+               SELECT $1,('00000000-0000-4000-8000-00000000000'||n)::uuid,'old-'||n
+               FROM generate_series(1,6) AS n WHERE $2 IS NOT NULL RETURNING realm_id,id,login
+             ), browsers AS (
+               INSERT INTO browser_sessions(realm_id,browser_id,user_id,token_digest,
+                 authenticated_at,last_activity,idle_seconds,expires_at)
+               SELECT realm_id,id,id,sha256(login::bytea),now()-interval '90 days',
+                 now()-interval '90 days',300,now()-interval '89 days'
+               FROM people WHERE right(login,1)::integer%2=1
+             ) SELECT 1",
+        )
+        .await;
+        f.sql(
+            "INSERT INTO auth_sessions(realm_id,session_id,user_id,client_id,issued_at,last_activity,idle_seconds,expires_at)
+             SELECT realm_id,id,id,'web',now()-interval '90 days',now()-interval '90 days',300,now()-interval '89 days'
+             FROM users WHERE realm_id=$1 AND id<>$2 AND right(login,1)::integer%2=0",
+        )
+        .await;
+        for limit in [1, 2] {
+            let mut total = Removed::default();
+            repo.sweep_realm(scope, limit, &mut total).await.unwrap();
+            let expected = if limit == 1 { 3 } else { 0 };
+            assert_eq!((total.browsers, total.sessions), (expected, expected));
+        }
+        let full = |sessions, browsers, accounts| {
+            Removed {
+                sessions,
+                browsers,
+                accounts,
+            }
+            .full(2)
+        };
+        assert!(full(1, 1, 0) && full(0, 2, 0) && full(2, 0, 0) && full(0, 0, 2));
+        assert!(!full(1, 0, 1) && !full(0, 1, 0));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn export_is_scoped_and_complete() {
         let f = fixture().await;
         let (repo, scope) = (&f.repo, f.scope);
@@ -1266,6 +1330,7 @@ mod tests {
             repo.enforce_retention(scope, 10).await,
             Ok(Removed {
                 sessions: 2,
+                browsers: 0,
                 accounts: 0
             })
         );
