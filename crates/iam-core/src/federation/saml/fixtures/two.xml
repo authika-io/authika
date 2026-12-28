@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_response" Version="2.0" IssueInstant="2027-01-15T08:00:00Z" Destination="https://login.example.invalid/saml/acs" InResponseTo="_00000000000000000000000000000009"><saml:Issuer xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">https://east.example.invalid</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="#_response"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>UyfBzgtM21cVgUh5FMfAirvWOjdcjBRpHGAYpK0vZvs=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>mprSYfnRtyPWYYLuPhU2iPCyY7bWX4aL7YnjyFK42y88ol2Fk7kk+tOCoiR11ZIK
+vX3JMKfsutMyIgAj/q1IUzZPedq36VHUxusKpC90I5bN2LMqiRg9IlhaxHLJOj2N
+EmfWrjhHwjWW6JD7/T+Cbq+9bl24CSJ8AzLLPxLEf14rk4V7KVSBR/FtWdukHNdR
+ogjb5QC8MLgf5NmBEjQfF7dsFkdcqX8rLw9oSK/FF2F3TrvW9qt8tNSzfaR3bxHe
+3ZasmhBuuAO1tU63lUsMM3ifq/69F7flMCjxR6l0x9NLW2zBhYEUds6tXK7GGSE4
+0KnFHIuLDt4vM35gHYn99UdDVO5o3BXqdNWBG+8NBuqceU66HXOMD+mkwI58QA+X
+USeZXJNDsfAqWHLXpLU8JB7C92lyCb7NFBTPqsVFGK9dPXRQd++NsqpRXzeZ5Pc/
+wQGbhCug+TErWpwWSC56cIlXUdBTopRp7wdKm9BTvsHVnKTvSxnQ89YZU2eQTedE</ds:SignatureValue><ds:KeyInfo><ds:X509Data>
+<ds:X509Certificate>MIIEETCCAnmgAwIBAgIUQsI61NrPvEYBP3plI06zHNqaRiowDQYJKoZIhvcNAQEL
+BQAwGDEWMBQGA1UEAwwNc3ludGhldGljIHJzYTAeFw0yNjEyMjgwMDAwNDRaFw0z
+NjEyMjUwMDAwNDRaMBgxFjAUBgNVBAMMDXN5bnRoZXRpYyByc2EwggGiMA0GCSqG
+SIb3DQEBAQUAA4IBjwAwggGKAoIBgQDWfB44yjR33MHFqenEmQSJ1D2VXtyn1PvQ
+tM5jAtoOFfCgfPqG0i2sWN1U6b2Jtk/IUMrxN/HyTb3aInmrwL2At8fVnB9iadE5
+Go1qN2CAbsuygsjdM69Fm6OpWVXSWB3afjWW5IHb7HuW42Oy/SLlZYUYnFNuEHWs
+/vWkj45PXLKS92OywJ1pQ9MaK8PN+HRlfIcuDc8I4zd1GWe/iWQHo6+OwmH0+amR
+TZ6xEyKWTvIqtx3PpSjbqytvnF62wu539H+gvitwuoWaIXNl+6H5LZ8OrW5oiX5L
+nrvpJ2wyUafEIlHKDX7bk0BSNwBeLmLuM4St+eqPU75BRRRnGP+vpzghD26My0Gt
+8INu0/Mnrwkem7WU8Mz2mb3sTtAorziu5iBwMcgLEajoXnyf8678FUA8R7ESsUsk
+VWLq4Dj1wFQj/6ZdjuSZUOK0x3AN0UdqakK1F/XjF5L3mCI52oCTGfkEYyPbtAcm
+zKHYAIO2F0oca6SrwqUku9qQ+VzUCJkCAwEAAaNTMFEwHQYDVR0OBBYEFLJ7WdSQ
+hSWaw9tjshwVk2i1J1zRMB8GA1UdIwQYMBaAFLJ7WdSQhSWaw9tjshwVk2i1J1zR
+MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAJQymFzPcitnx4Dc
++LOwKpgDYWt6lQWcGSvuvDP1XAHg+IUwFaIsANWtZ4VOLBiejz10fDyjA9rdgNrK
+Ci9P/6LGAqDCaPWuIH5SJnnrD12mOPJ6+fuQ9yBJ0MppnhkpkruBb/3BrS7HdS0U
+IlhFxJ58ijcy+6B1awkcbKTKN3o0n1r30/XPOCIkMWUGeGtVdf5rWbnGBx8mZs8L
+yNWfBQspU5hvUifibKDBMm7LSPv0ssFlb7Rrl1lMCi/OasTK/pXxaJYDBZtF+i0/
+U9QCp+aKzZVN9EqRdJqwXZbqx2jF8ZMAaXlgGkdGR1KffswL2TUlt1AYqhGle4K4
+RPPstWAYFnfHyjMEfic629nZSyvpGvVjc+ieXwIUmNDKcG33oQ0/5zbjZMoQQm9L
+3PpLhkx7+GKSHnoQ0gPN70G7XeAgE7RFWf7xr7ZxnAyO3qK+YvhIM8bnhsD8ygmu
+KqT7404FSB4pob5JC2qKnEBtPPCWDvLABrc0gMyBfpobtawY8A==
+</ds:X509Certificate>
+</ds:X509Data></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_assertion" Version="2.0" IssueInstant="2027-01-15T08:00:00Z"><saml:Issuer>https://east.example.invalid</saml:Issuer><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent">opaque-subject</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_00000000000000000000000000000009" NotOnOrAfter="2027-01-15T08:05:00Z" Recipient="https://login.example.invalid/saml/acs"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="2027-01-15T07:59:00Z" NotOnOrAfter="2027-01-15T08:05:00Z"><saml:AudienceRestriction><saml:Audience>urn:uuid:00000000-0000-0000-0000-000000000002</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="2027-01-15T07:58:00.123Z"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement></saml:Assertion><saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_second" Version="2.0" IssueInstant="2027-01-15T08:00:00Z"><saml:Issuer>https://east.example.invalid</saml:Issuer><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent">other-subject</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_00000000000000000000000000000009" NotOnOrAfter="2027-01-15T08:05:00Z" Recipient="https://login.example.invalid/saml/acs"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="2027-01-15T07:59:00Z" NotOnOrAfter="2027-01-15T08:05:00Z"><saml:AudienceRestriction><saml:Audience>urn:uuid:00000000-0000-0000-0000-000000000002</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="2027-01-15T07:58:00.123Z"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement></saml:Assertion></samlp:Response>

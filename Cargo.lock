@@ -1552,6 +1552,8 @@ dependencies = [
  "ring",
  "rustls",
  "rustls-native-certs",
+ "samael-crypto",
+ "samael-schema",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
@@ -2521,6 +2523,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2812,6 +2823,59 @@ checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
  "cfg-if",
  "cipher",
+]
+
+[[package]]
+name = "samael-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "596e3a5264731c5ff9e3c34568e23fc1fe52ff626f02e5747770b43a0d72ccde"
+dependencies = [
+ "base64 0.23.1",
+ "jiff 1.1.1",
+ "quick-xml",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "samael-crypto"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bf2a342dbd2d1e64b4562ce09ef794aa1c14a08c7182ccb5013dd57df214ad9"
+dependencies = [
+ "base64 0.23.1",
+ "der",
+ "getrandom 0.4.4",
+ "jiff 1.1.1",
+ "p256",
+ "p384",
+ "p521",
+ "pkcs1",
+ "pkcs8",
+ "quick-xml",
+ "rsa",
+ "samael-core",
+ "sec1",
+ "sha2 0.11.3",
+ "signature",
+ "spki",
+ "subtle",
+ "thiserror 2.0.21",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
+name = "samael-schema"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34893b7dbf118a42ebb2cd7b94d1f56c41520ad21329ba2041a854551a6a10ae"
+dependencies = [
+ "jiff 1.1.1",
+ "quick-xml",
+ "samael-core",
+ "serde",
 ]
 
 [[package]]
