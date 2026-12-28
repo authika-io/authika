@@ -13,6 +13,7 @@ pub mod pool;
 pub mod privacy;
 pub mod session_gate;
 pub mod sessions;
+pub mod sign_in;
 pub mod users;
 use crate::organization::RealmUser;
 use crate::realm::{RealmSlug, RealmState};

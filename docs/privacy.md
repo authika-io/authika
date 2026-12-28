@@ -2,8 +2,9 @@
 
 **Legal review is pending. This page makes no claim of GDPR compliance.** It
 describes controls that a data controller can configure and test. The code
-works against [migration 0005](../migrations/0005_privacy.sql) and has no public
-API. The migration still needs a human review before it holds real identities.
+works against migrations [0005](../migrations/0005_privacy.sql) and
+[0006](../migrations/0006_sign_in.sql) and has no public API. Both migrations still
+need a human review before they hold real identities.
 
 ## Data inventory
 
@@ -13,6 +14,9 @@ API. The migration still needs a human review before it holds real identities.
 | `demo_accounts` destination, verification, revision and proof issue time | Manage account verification and recovery | Account service and scoped privacy operators | Until account erasure |
 | `demo_accounts` password history and proof digest | Verify credentials and recovery attempts | Account service for verification | Replaced or cleared by the account service, removed on erasure |
 | `auth_sessions` times and client | Keep and revoke sign-ins | Session service, privacy operators | Expiry plus the realm's `session_days` |
+| `user_passwords` verifiers and change time | Check [sign-in](sign-in-service.md) passwords | Sign-in service, privacy operators without the verifiers | Until account erasure |
+| `browser_sessions` times | Keep and revoke signed-in browsers | Sign-in service, privacy operators | Expiry plus `session_days`, once no client session refers to it |
+| `session_grants` and `refresh_tokens` callback, scope and token digests | Bind tokens to one client session | Sign-in service, privacy operators without digests and nonce | Removed with the session |
 | `privacy_erasures` | Track a request and its deadline | Privacy operators | Removed with the account |
 | `privacy_schedulers` operator IDs | Name who runs scheduled deletion in a realm | Privacy operators | Until revoked |
 | `privacy_holds` user and operator IDs | Show who stopped or resumed deletion | Holds operators | Kept. Set a period in legal review |
@@ -40,7 +44,8 @@ user identity, all sessions and any pending erasure. The additive `profile`
 field is null when no [demo account](../examples/authentication/accounts.sql)
 exists. Otherwise it includes the destination ID, verification state, revision,
 password length requirement and proof issue time. Explicit fields exclude
-password hashes and proof digests. The registration setting is realm policy.
+password hashes, token digests, nonces and proof digests. The `password`,
+`browsers` and `grants` fields describe sign-in state. The registration setting is realm policy.
 Review each schema change before adding new fields. The export omits holds,
 because disclosure can harm an investigation. Tell the requester if policy
 allows. Verify the subject's identity before delivery and never log the document.

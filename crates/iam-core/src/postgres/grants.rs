@@ -19,7 +19,11 @@ impl S256 {
         Ok(Self(decoded.try_into().map_err(|_| Denied)?))
     }
 
-    fn verify(&self, verifier: &str) -> Result<(), Denied> {
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub(super) fn verify(&self, verifier: &str) -> Result<(), Denied> {
         if !(43..=128).contains(&verifier.len())
             || !verifier
                 .bytes()

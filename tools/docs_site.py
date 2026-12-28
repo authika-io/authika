@@ -25,7 +25,7 @@ SECTIONS = {
 # Include companion documents only in versions where those features exist.
 for section, names in {
     "Start here": ["configuration", "production", "sizing", "kubernetes", "tracing"],
-    "Design": ["flow-engine", "high-availability", "multi-region"],
+    "Design": ["sign-in-service", "flow-engine", "high-availability", "multi-region"],
     "Storage": ["identity-storage", "migrations", "user-search", "query-performance",
                 "backup", "privacy"],
     "Security": ["security/provenance", "security/sbom", "security/incident-response",

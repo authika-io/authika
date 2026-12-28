@@ -1,10 +1,10 @@
 #!/bin/sh
-# Forward-only installer for the five versioned PostgreSQL migrations.
+# Forward-only installer for the six versioned PostgreSQL migrations.
 set -eu
 : "${PGDATABASE:?Set PGDATABASE explicitly before migrating}"
-target=${1-0005}
-if [ "$#" -gt 1 ] || { [ "$target" != 0001 ] && [ "$target" != 0002 ] && [ "$target" != 0003 ] && [ "$target" != 0004 ] && [ "$target" != 0005 ]; }; then
-    echo 'Usage: sh tools/migrate.sh [0001|0002|0003|0004|0005]' >&2
+target=${1-0006}
+if [ "$#" -gt 1 ] || { [ "$target" != 0001 ] && [ "$target" != 0002 ] && [ "$target" != 0003 ] && [ "$target" != 0004 ] && [ "$target" != 0005 ] && [ "$target" != 0006 ]; }; then
+    echo 'Usage: sh tools/migrate.sh [0001|0002|0003|0004|0005|0006]' >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -27,7 +27,10 @@ fourth=${fourth%% *}
 cp migrations/0005_privacy.sql "$work/five"
 fifth=$(sha256sum "$work/five")
 fifth=${fifth%% *}
-for file in two three four five; do
+cp migrations/0006_sign_in.sql "$work/six"
+sixth=$(sha256sum "$work/six")
+sixth=${sixth%% *}
+for file in two three four five six; do
     if [ "$(head -n 1 "$work/$file")" != 'BEGIN;' ] || [ "$(tail -n 1 "$work/$file")" != 'COMMIT;' ]; then
         echo 'Unexpected migration transaction wrapper' >&2
         exit 1
@@ -39,7 +42,8 @@ done
 sed '/^[[:space:]]*END IF;$/d' "$work/three.body" > "$work/three.check"
 sed '/^[[:space:]]*END IF;$/d' "$work/four.body" > "$work/four.check"
 sed '/^[[:space:]]*END IF;$/d' "$work/five.body" > "$work/five.check"
-if grep -Ei '^[[:space:]]*(begin|commit|rollback|end|start[[:space:]]+transaction)[[:space:];]' "$work/one" "$work/two.body" "$work/three.check" "$work/four.check" "$work/five.check"; then
+sed '/^[[:space:]]*END IF;$/d' "$work/six.body" > "$work/six.check"
+if grep -Ei '^[[:space:]]*(begin|commit|rollback|end|start[[:space:]]+transaction)[[:space:];]' "$work/one" "$work/two.body" "$work/three.check" "$work/four.check" "$work/five.check" "$work/six.check"; then
     echo 'Unexpected transaction control in migration body' >&2
     exit 1
 fi
@@ -58,14 +62,15 @@ SELECT (
     NOT EXISTS (SELECT FROM public.authika_migrations
                 WHERE version NOT BETWEEN 1 AND :target
                    OR sha256 <> CASE version WHEN 1 THEN :'first' WHEN 2 THEN :'second'
-                                WHEN 3 THEN :'third' WHEN 4 THEN :'fourth' ELSE :'fifth' END)
+                                WHEN 3 THEN :'third' WHEN 4 THEN :'fourth' WHEN 5 THEN :'fifth' ELSE :'sixth' END)
     AND count(*) = coalesce(max(version), 0)
 ) AS valid,
 count(*) = 0 AS install_realms,
 count(*) < 2 AND :target >= 2 AS install_identities,
 count(*) < 3 AND :target >= 3 AS install_sessions,
 count(*) < 4 AND :target >= 4 AS install_session_access,
-count(*) < 5 AND :target = 5 AS install_privacy
+count(*) < 5 AND :target >= 5 AS install_privacy,
+count(*) < 6 AND :target = 6 AS install_sign_in
 FROM public.authika_migrations
 \gset
 \if :valid
@@ -107,8 +112,15 @@ SQL
 
 INSERT INTO public.authika_migrations(version, sha256) VALUES (5, :'fifth');
 \endif
+\if :install_sign_in
+SQL
+    cat "$work/six.body"
+    cat <<'SQL'
+
+INSERT INTO public.authika_migrations(version, sha256) VALUES (6, :'sixth');
+\endif
 SELECT version, sha256, applied_at FROM public.authika_migrations ORDER BY version;
 COMMIT;
 SQL
 } > "$work/plan.sql"
-psql -X -w -v ON_ERROR_STOP=1 -v target="$target" -v first="$first" -v second="$second" -v third="$third" -v fourth="$fourth" -v fifth="$fifth" -f "$work/plan.sql"
+psql -X -w -v ON_ERROR_STOP=1 -v target="$target" -v first="$first" -v second="$second" -v third="$third" -v fourth="$fourth" -v fifth="$fifth" -v sixth="$sixth" -f "$work/plan.sql"
