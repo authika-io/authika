@@ -96,7 +96,8 @@ sign-out. `tests/sdk_flow.py` checks these rules.
 
 **Configuration.** The redirect URI is HTTPS, or HTTP on `127.0.0.1` or `[::1]`,
 without user or fragment. The scope starts with `openid`. A client secret travels
-only in the HTTP Basic header. Without one, `client_id` is in the form.
+only in the HTTP Basic header, behind the form-encoded client ID. Without one, `client_id`
+is in the form.
 
 **Endpoints.** They come from the same discovery document and must lie below the
 issuer. A missing or foreign one means `unavailable` when it is needed.

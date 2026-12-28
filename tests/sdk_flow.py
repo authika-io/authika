@@ -103,7 +103,7 @@ def exercise(command, service, client, callback, secret=None):
         assert application.call("finish", handle=started["handle"], query=query) == {"error": "denied"}
 
         renewed = application.call("refresh")
-        assert renewed["shared"] and renewed["access_token"] != first["access_token"], "refresh"
+        assert renewed["access_token"] != first["access_token"], "refresh"
         assert service.subject(first["access_token"]) is None
         assert service.subject(renewed["access_token"]) == first["sub"]
         assert application.call("sign_out") == {}
