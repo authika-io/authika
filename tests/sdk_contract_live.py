@@ -55,7 +55,7 @@ def case_commands(root):
 
 
 def flow_commands(root):
-    """Map each SDK to the runner that handles whole sign-ins."""
+    """Map each SDK to the runner that handles whole sign-ins and machine clients."""
     result = {
         "node": ["node", root / "node/flow-runner.mjs"],
         "python": [sys.executable, "-B", root / "python/flow_runner.py"],

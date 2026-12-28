@@ -26,9 +26,10 @@ class Application:
         # Tokens travel on pipes. Suppress diagnostics that could repeat them.
         self.child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True)
-        self.limit = Timer(60, self.child.kill)
+        self.limit = Timer(240, self.child.kill)
         self.limit.start()
-        assert self.call("configure", **configuration) == {}
+        if configuration:
+            assert self.call("configure", **configuration) == {}
 
     def call(self, command, **options):
         self.child.stdin.write(json.dumps(dict(command=command) | options) + "\n")

@@ -1,4 +1,4 @@
-# API specifications and SDK contract (#156, #157, #158, #457, #458, #459)
+# API specifications and SDK contract (#156, #157, #158, #457, #458, #459, #460)
 
 Refs #7. The specifications cover the synthetic loopback services only. The
 sign-in rules also apply to the [sign-in service](sign-in-service.md). No API
@@ -128,6 +128,32 @@ browser session at the issuer.
 **Saved sessions.** They hold tokens in plain form, so the application protects
 them. Only one holder may refresh at a time.
 
+## Machine clients
+
+Every backend SDK can get tokens for a service and inspect tokens for an API. Only
+the synthetic issuer offers both today. `tests/sdk_machine.py` checks these rules.
+
+**Credentials.** The audience of the client is its own client ID. The secret travels
+only in the HTTP Basic header, to an endpoint below the issuer.
+
+**Service tokens.** Request the configured scopes with `client_credentials`. The answer
+needs the type `Bearer`, an opaque token and a whole number of seconds in `expires_in`.
+When it names scopes, they must include all requested ones. Renew 30 seconds before
+the token expires, or after half of a shorter life. Simultaneous callers share one
+request.
+
+**Failures.** After a failure wait five seconds before the next request. An outage leaves
+an unexpired token usable. HTTP 400, 401 and unusable answers mean `denied` and
+discard it.
+
+**Inspection.** An answer with `active: false` has no other data. An active token
+needs a client ID, and its scopes may be absent. A malformed token is inactive
+without a request. Everything else, including refused credentials of the API, means
+`unavailable`, because the state of the token is unknown. Never cache a result.
+
+**Requests to an API.** The `Authorization` header holds exactly one bearer token. A
+missing, malformed or inactive token and a missing scope mean `denied`.
+
 ## Admin clients
 
 - One client holds one realm and one realm credential. It refuses credentials
@@ -157,7 +183,9 @@ python -B tests/admin_api.py
 `tests/sdk_sign_in.py DIRECTORY` uses every SDK with the real sign-in service: both
 realms, foreign tokens, a rotation with three keys, sign-out and an outage. It
 needs the programs of `tests/sign_in.py`. `tests/sdk_flow.py DIRECTORY` lets every
-SDK handle whole sign-ins at the synthetic issuer and at the sign-in service. Add names such as `go rust` to check
+SDK handle whole sign-ins at the synthetic issuer and at the sign-in service.
+`tests/sdk_machine.py DIRECTORY` runs the machine clients, and with `--expiry` also
+waits two minutes for a token to expire. Add names such as `go rust` to check
 only some SDKs.
 
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a
