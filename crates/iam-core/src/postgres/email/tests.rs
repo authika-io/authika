@@ -398,3 +398,54 @@ async fn sign_in_notices_go_to_new_browsers_only() {
     f.on().open_browser(proof, Some(&[1; 32])).await.unwrap();
     assert_eq!(f.messages().await.len(), 2);
 }
+
+#[tokio::test]
+#[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+async fn a_password_change_cancels_waiting_links() {
+    let _worker = WORKER.lock().await;
+    let f = Fixture::new().await;
+    let link = f.link().await;
+    // One request waits in the queue, another returns there after a refusal.
+    f.on().request_reset("alice").await.unwrap();
+    let job = f.job().await;
+    f.on().request_reset("alice").await.unwrap();
+    f.reset(&link, OTHER).await.unwrap();
+    let state = f.outbox().finish(&job, Status::Ready).await.unwrap();
+    assert_eq!(state, "queued");
+    f.sql("UPDATE email_messages SET due_at=now() WHERE realm_id=$1 AND state='queued'")
+        .await;
+    assert_eq!(f.job().await.template(), "password_changed");
+    loop {
+        match f.outbox().claim().await.unwrap() {
+            Claim::Send(job) => panic!("sent {}", job.template()),
+            Claim::Closed => {}
+            Claim::Idle => break,
+        }
+    }
+    let states: Vec<_> = f.messages().await.into_iter().map(|m| m.1).collect();
+    assert_eq!(states[1..3], ["cancelled", "cancelled"]);
+    // A request after the change works again.
+    let link = f.link().await;
+    assert!(f.on().reset_link(&link).await.is_ok());
+}
+
+#[tokio::test]
+#[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
+async fn turning_email_off_stops_a_reset_in_progress() {
+    let _worker = WORKER.lock().await;
+    let f = Fixture::new().await;
+    let link = f.link().await;
+    let mut tx = f.second.pool.begin().await.unwrap();
+    sqlx::query("UPDATE email_settings SET enabled=false WHERE realm_id=$1")
+        .bind(f.scope.0)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    // The reset starts while email still looks enabled, then waits.
+    let (reset, _) = tokio::join!(f.reset(&link, OTHER), async {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!(reset, Err(Failure::Denied));
+    assert!(f.on().authenticate("alice", PASSWORD.into()).await.is_ok());
+}

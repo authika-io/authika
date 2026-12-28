@@ -84,8 +84,8 @@ See the [provider notes](m2-email-providers.md) for limits.
    puts the secret in the link. The link is never stored.
 4. The link opens a form and works for 30 minutes. Opening it changes nothing,
    because mail scanners open links too.
-5. A new password uses up the link, ends every other link and every session,
-   and sends a notice.
+5. A new password uses up the link and sends a notice. It ends every other
+   link, waiting request and session.
 
 A username gets three messages per hour. An attacker can use them up, but the
 account holder then has those links. Usernames share budgets as described for
@@ -113,7 +113,7 @@ marked `unknown` before the provider is contacted.
 | `refused` | The provider, sender or recipient was rejected |
 | `exhausted` | Three attempts failed |
 | `expired` | A reset waited 15 minutes or a notice one day |
-| `cancelled` | The address changed, the account was disabled or email was turned off |
+| `cancelled` | The address or password changed, the account was disabled or email was turned off |
 | `unknown` | The result was lost, by a timeout or a crash. It is never sent again |
 
 The worker prints one JSON line per attempt with opaque IDs, template and

@@ -69,9 +69,16 @@ pub(super) async fn spend_links(
     proof: Option<&[u8]>,
 ) -> Result<(), Failure> {
     if let Some(proof) = proof {
+        // This lock makes a parallel `disable_email` wait or be seen here.
+        sqlx::query("SELECT 1 FROM email_settings WHERE realm_id=$1 FOR SHARE")
+            .bind(realm)
+            .execute(&mut **tx)
+            .await
+            .map_err(unavailable)?;
         let valid: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM email_messages m
                JOIN user_contacts c USING (realm_id,user_id,destination)
+               JOIN email_settings s ON s.realm_id=m.realm_id AND s.enabled
              WHERE m.realm_id=$1 AND m.user_id=$2 AND m.proof_digest=$3
                AND m.proof_until>clock_timestamp())",
         )
@@ -85,9 +92,10 @@ pub(super) async fn spend_links(
             return Err(Failure::Denied);
         }
     }
+    // Queued rows are included to wait for a worker that is creating a proof.
     sqlx::query(
         "UPDATE email_messages SET proof_digest=NULL,proof_until=NULL
-         WHERE realm_id=$1 AND user_id=$2 AND proof_digest IS NOT NULL",
+         WHERE realm_id=$1 AND user_id=$2 AND (state='queued' OR proof_digest IS NOT NULL)",
     )
     .bind(realm)
     .bind(user)
@@ -406,7 +414,24 @@ impl Outbox<'_> {
             ),
             _ => return Err(Failure::Unavailable),
         };
-        let job = if expired { None } else { due.job(template) };
+        // This row is locked, so a password change is either visible to this
+        // statement or removes the new proof afterwards.
+        let outdated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM email_messages m
+               JOIN user_passwords p USING (realm_id,user_id)
+             WHERE m.realm_id=$1 AND m.message_id=$2 AND m.template='password_reset'
+               AND p.changed_at>=m.created_at)",
+        )
+        .bind(realm)
+        .bind(message)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        let job = if expired || outdated {
+            None
+        } else {
+            due.job(template)
+        };
         let query = match &job {
             None => sqlx::query(
                 "UPDATE email_messages SET state=CASE WHEN $3 THEN 'expired' ELSE 'cancelled' END
