@@ -6,7 +6,7 @@ use crate::cache::{
 use std::{
     fs,
     net::TcpListener,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
 };
@@ -61,18 +61,19 @@ impl Server {
     fn start() -> Self {
         let dir = std::env::temp_dir().join(format!("authika-cache-{}", Uuid::new_v4()));
         certificates(&dir);
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let mut server = Self {
-            child: Self::spawn(&dir, port),
-            dir,
-            port,
-        };
-        server.wait();
-        server
+        // Another process may take the free port before the server binds it.
+        for _ in 0..5 {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let mut child = Self::spawn(&dir, port);
+            if Self::ready(&dir, &mut child) {
+                return Self { child, dir, port };
+            }
+        }
+        panic!("redis-server did not start");
     }
 
     fn spawn(dir: &PathBuf, port: u16) -> Child {
@@ -89,20 +90,28 @@ impl Server {
             .args(["--tls-ca-cert-file", "ca.pem", "--tls-auth-clients", "no"])
             .args(["--aclfile", "users.acl", "--save", "", "--appendonly", "no"])
             .current_dir(dir)
-            .stdout(Stdio::null())
+            .stdout(fs::File::create(dir.join("log")).unwrap())
             .stderr(Stdio::null())
             .spawn()
             .expect("redis-server must be installed")
     }
 
-    fn wait(&mut self) {
-        for _ in 0..100 {
-            if TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
-                return;
+    /// Reads the server's own log. A connection proves nothing, because a test
+    /// that forks at the wrong moment keeps the listener above open for a while.
+    fn ready(dir: &Path, child: &mut Child) -> bool {
+        for _ in 0..200 {
+            let log = fs::read_to_string(dir.join("log")).unwrap();
+            if log.contains("Ready to accept connections") {
+                return true;
             }
-            thread::sleep(Duration::from_millis(50));
+            if child.try_wait().unwrap().is_some() {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(25));
         }
-        panic!("redis-server did not start");
+        let _ = child.kill();
+        let _ = child.wait();
+        false
     }
 
     fn stop(&mut self) {
@@ -112,7 +121,7 @@ impl Server {
 
     fn restart(&mut self) {
         self.child = Self::spawn(&self.dir, self.port);
-        self.wait();
+        assert!(Self::ready(&self.dir, &mut self.child));
     }
 
     fn settings(&self, host: &str, user: &str, password: &str, namespace: &str) -> Settings {
@@ -171,9 +180,9 @@ fn settings_reject_weak_or_ambiguous_input() {
 
 #[test]
 fn a_dead_address_does_not_hide_the_next_one() {
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead = closed.local_addr().unwrap();
-    drop(closed);
+    // Nothing listens on this reserved port. A just closed listener is no
+    // substitute, because a forking test can keep it open.
+    let dead = SocketAddr::from(([127, 0, 0, 1], 1));
     let open = TcpListener::bind("127.0.0.1:0").unwrap();
     let live = open.local_addr().unwrap();
     let until = Instant::now() + DEADLINE;
