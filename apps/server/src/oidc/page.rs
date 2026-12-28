@@ -12,7 +12,9 @@ label{display:block;margin:1rem 0 .3rem;font-weight:600}input{box-sizing:border-
 padding:.6rem;font:inherit;border:1px solid #6b7280;border-radius:.4rem}button{margin-top:1.5rem;\
 width:100%;padding:.7rem;font:inherit;font-weight:600;color:#fff;background:#1d4ed8;border:0;\
 border-radius:.4rem;cursor:pointer}:focus-visible{outline:3px solid #93c5fd;outline-offset:1px}\
-.alert{color:#991b1b;background:#fef2f2;padding:.6rem;border-radius:.4rem}";
+a{color:#1d4ed8}.alert{color:#991b1b;background:#fef2f2;padding:.6rem;border-radius:.4rem}";
+
+const STALE: &str = "This page was out of date. Please try again.";
 
 fn escape(value: &str) -> String {
     value
@@ -69,6 +71,7 @@ pub fn sign_in(
     query: &str,
     proof: &str,
     target: &str,
+    recovery: bool,
     notice: Notice,
 ) -> Response {
     let (status, alert) = match notice {
@@ -83,6 +86,14 @@ pub fn sign_in(
             "<p class=\"alert\" role=\"alert\">This page was out of date. Please try again.</p>",
         ),
     };
+    let help = if recovery {
+        format!(
+            "<p><a href=\"{}/forgot\">Forgot your password?</a></p>",
+            realm.path()
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "<p>to continue to <strong>{}</strong></p>{alert}\
          <form method=\"post\" action=\"{}/sign-in?{}\">\
@@ -92,7 +103,7 @@ pub fn sign_in(
          spellcheck=\"false\" maxlength=\"63\" required autofocus>\
          <label for=\"password\">Password</label>\
          <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>\
-         <button>Sign in</button></form>",
+         <button>Sign in</button></form>{help}",
         escape(client),
         realm.path(),
         escape(query),
@@ -101,7 +112,13 @@ pub fn sign_in(
     document(status, "Sign in", &body, Some(target))
 }
 
-pub fn confirm_sign_out(realm: &Realm, proof: &str, notice: Notice) -> Response {
+pub fn confirm_sign_out(
+    realm: &Realm,
+    query: &str,
+    proof: &str,
+    target: Option<&str>,
+    notice: Notice,
+) -> Response {
     let status = if notice == Notice::None {
         StatusCode::OK
     } else {
@@ -109,12 +126,13 @@ pub fn confirm_sign_out(realm: &Realm, proof: &str, notice: Notice) -> Response 
     };
     let body = format!(
         "<p>This ends your session here and in every application you opened from this browser.</p>\
-         <form method=\"post\" action=\"{}/logout\">\
+         <form method=\"post\" action=\"{}/logout?{}\">\
          <input type=\"hidden\" name=\"proof\" value=\"{}\"><button>Sign out</button></form>",
         realm.path(),
+        escape(query),
         escape(proof),
     );
-    document(status, "Sign out", &body, None)
+    document(status, "Sign out", &body, target)
 }
 
 pub fn signed_out() -> Response {
@@ -122,6 +140,106 @@ pub fn signed_out() -> Response {
         StatusCode::OK,
         "Signed out",
         "<p>You can close this window.</p>",
+        None,
+    )
+}
+
+fn alert(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("<p class=\"alert\" role=\"alert\">{text}</p>")
+    }
+}
+
+pub fn forgot(realm: &Realm, proof: &str, stale: bool) -> Response {
+    let (status, text) = if stale {
+        (StatusCode::FORBIDDEN, STALE)
+    } else {
+        (StatusCode::OK, "")
+    };
+    let body = format!(
+        "{}<p>We will send a link to the email address of your account.</p>\
+         <form method=\"post\" action=\"{}/forgot\">\
+         <input type=\"hidden\" name=\"proof\" value=\"{}\">\
+         <label for=\"login\">Username</label>\
+         <input id=\"login\" name=\"login\" autocomplete=\"username\" autocapitalize=\"none\" \
+         spellcheck=\"false\" maxlength=\"63\" required autofocus>\
+         <button>Send link</button></form>",
+        alert(text),
+        realm.path(),
+        escape(proof),
+    );
+    document(status, "Forgot your password?", &body, None)
+}
+
+/// The same page for every login name.
+pub fn link_requested() -> Response {
+    document(
+        StatusCode::OK,
+        "Check your email",
+        "<p>If this account exists and has an email address, a link is on its way. \
+         It works for 30 minutes. If nothing arrives, ask your administrator.</p>",
+        None,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reset {
+    Ask,
+    Different,
+    Refused,
+    Stale,
+}
+
+pub fn reset(realm: &Realm, token: &str, proof: &str, reason: Reset) -> Response {
+    let (status, text) = match reason {
+        Reset::Ask => (StatusCode::OK, ""),
+        Reset::Different => (StatusCode::BAD_REQUEST, "The two passwords are not the same."),
+        Reset::Refused => (
+            StatusCode::BAD_REQUEST,
+            "Choose another password. It must be new, hard to guess and must not contain your username.",
+        ),
+        Reset::Stale => (StatusCode::FORBIDDEN, STALE),
+    };
+    let body = format!(
+        "{}<form method=\"post\" action=\"{}/reset\">\
+         <input type=\"hidden\" name=\"proof\" value=\"{}\">\
+         <input type=\"hidden\" name=\"token\" value=\"{}\">\
+         <label for=\"password\">New password</label>\
+         <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" \
+         aria-describedby=\"rule\" required autofocus>\
+         <p id=\"rule\">At least {} characters.</p>\
+         <label for=\"again\">New password again</label>\
+         <input id=\"again\" name=\"again\" type=\"password\" autocomplete=\"new-password\" required>\
+         <button>Change password</button></form>",
+        alert(text),
+        realm.path(),
+        escape(proof),
+        escape(token),
+        crate::provision::MINIMUM,
+    );
+    document(status, "Choose a new password", &body, None)
+}
+
+pub fn link_ended(realm: &Realm) -> Response {
+    let body = format!(
+        "<p>This link was already used or is too old.</p><p><a href=\"{}/forgot\">Ask for a new one</a></p>",
+        realm.path()
+    );
+    document(
+        StatusCode::BAD_REQUEST,
+        "This link no longer works",
+        &body,
+        None,
+    )
+}
+
+pub fn password_changed() -> Response {
+    document(
+        StatusCode::OK,
+        "Password changed",
+        "<p>You were signed out everywhere. Return to your application and sign in with the new password.</p>",
         None,
     )
 }

@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ring::{
     rand::SystemRandom,
     rsa::{KeyPair, PublicKeyComponents},
-    signature::{KeyPair as _, RSA_PKCS1_SHA256},
+    signature::{KeyPair as _, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256},
 };
 use rustls::pki_types::{pem::PemObject, PrivatePkcs8KeyDer};
 use serde_json::{json, Value};
@@ -120,12 +120,38 @@ impl KeyRing {
         token.push_str(&URL_SAFE_NO_PAD.encode(signature));
         Some(token)
     }
+
+    /// The claims of a token that one of the published keys signed. The caller
+    /// decides on issuer, audience and expiry.
+    pub fn open(&self, token: &str) -> Option<Value> {
+        let (message, signature) = token.rsplit_once('.')?;
+        let (header, claims) = message.split_once('.')?;
+        let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).ok();
+        let header: Value = serde_json::from_slice(&decode(header)?).ok()?;
+        if header["alg"] != "RS256" {
+            return None;
+        }
+        let keys = self.published["keys"].as_array()?;
+        let key = keys.iter().find(|key| key["kid"] == header["kid"])?;
+        let part = |name: &str| decode(key[name].as_str()?);
+        PublicKeyComponents {
+            n: part("n")?,
+            e: part("e")?,
+        }
+        .verify(
+            &RSA_PKCS1_2048_8192_SHA256,
+            message.as_bytes(),
+            &decode(signature)?,
+        )
+        .ok()?;
+        serde_json::from_slice(&decode(claims)?).ok()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
+    use ring::signature::RsaPublicKeyComponents;
     use std::{path::PathBuf, process::Command};
 
     struct Directory(PathBuf);
@@ -189,6 +215,26 @@ mod tests {
         let again = KeyRing::load(&files.0).unwrap();
         assert_eq!(again.published(), ring.published());
         assert!(again.overlaps(&ring));
+        assert_eq!(again.open(&token), Some(json!({"sub":"fixture"})));
+        let (head, body) = message.split_once('.').unwrap();
+        let encode = |value: Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let id = &keys[0]["kid"];
+        for forged in [
+            format!("{head}.{}.{signature}", encode(json!({"sub":"other"}))),
+            format!("{}.{body}.", encode(json!({"alg":"none","kid":id}))),
+            format!(
+                "{}.{body}.{signature}",
+                encode(json!({"alg":"HS256","kid":id}))
+            ),
+            format!(
+                "{}.{body}.{signature}",
+                encode(json!({"alg":"RS256","kid":keys[1]["kid"]}))
+            ),
+            message.to_owned(),
+            String::new(),
+        ] {
+            assert!(ring.open(&forged).is_none());
+        }
     }
 
     #[test]

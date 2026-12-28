@@ -4,8 +4,11 @@
 //! that decides who is signed in happens here, under the database clock.
 //! Locks are always taken in the order realm, user, client, browser, session.
 use super::{
-    accounts::WORKERS, clients::PublicClient, grants::S256, RealmRepository, RealmScope,
-    RepositoryError,
+    accounts::WORKERS,
+    clients::PublicClient,
+    email::{self, Notice},
+    grants::S256,
+    RealmRepository, RealmScope, RepositoryError,
 };
 use crate::{
     activation::{Challenge, Delivery},
@@ -40,11 +43,11 @@ pub enum Failure {
     Unavailable,
 }
 
-fn unavailable<E>(_: E) -> Failure {
+pub(super) fn unavailable<E>(_: E) -> Failure {
     Failure::Unavailable
 }
 
-fn denied<E>(_: E) -> Failure {
+pub(super) fn denied<E>(_: E) -> Failure {
     Failure::Denied
 }
 
@@ -119,12 +122,12 @@ pub struct SignIn<'a> {
     pub scope: RealmScope,
 }
 
-fn secret() -> Result<(Challenge, Delivery), Failure> {
+pub(super) fn secret() -> Result<(Challenge, Delivery), Failure> {
     Challenge::issue(Instant::now()).map_err(unavailable)
 }
 
 /// Logins are hashed only to spread them. This is not a secret.
-fn bucket(scope: RealmScope, login: &str) -> i32 {
+pub(super) fn bucket(scope: RealmScope, login: &str) -> i32 {
     let mut hash = Sha256::new();
     hash.update(scope.0.as_bytes());
     hash.update(login.as_bytes());
@@ -192,6 +195,20 @@ impl SignIn<'_> {
         password: String,
         screen: fn(&str) -> Screening,
     ) -> Result<(), Failure> {
+        self.change_password(user, minimum, password, screen, None)
+            .await
+    }
+
+    /// With the digest of a reset link, the change happens only if the link
+    /// still works at that moment, and it is used up.
+    pub(super) async fn change_password(
+        &self,
+        user: RealmUser,
+        minimum: usize,
+        password: String,
+        screen: fn(&str) -> Screening,
+        link: Option<&[u8]>,
+    ) -> Result<(), Failure> {
         let realm = self.scope.0;
         let user = self.scope.user_id(user).map_err(denied)?;
         let policy = PasswordPolicy::new(realm, minimum).map_err(denied)?;
@@ -231,6 +248,7 @@ impl SignIn<'_> {
         if found.is_none() {
             return Err(Failure::Denied);
         }
+        email::spend_links(&mut tx, realm, user, link).await?;
         let changed = match expected {
             None => sqlx::query(
                 "INSERT INTO user_passwords(realm_id,user_id,minimum,hashes)
@@ -258,6 +276,9 @@ impl SignIn<'_> {
         end_user_sessions(&mut tx, realm, user)
             .await
             .map_err(unavailable)?;
+        if expected.is_some() {
+            email::queue(&mut tx, realm, user, Notice::PasswordChanged).await?;
+        }
         tx.commit().await.map_err(unavailable)
     }
 
@@ -398,7 +419,23 @@ impl SignIn<'_> {
         if opened.rows_affected() != 1 {
             return Err(Failure::Denied);
         }
-        if let Some(digest) = previous.and_then(|token| Challenge::digest(token).ok()) {
+        let previous = previous.and_then(|token| Challenge::digest(token).ok());
+        // The secret of an earlier session, even an ended one, shows that this
+        // browser signed in to the account before.
+        let familiar: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM browser_sessions
+             WHERE realm_id=$1 AND token_digest=$2 AND user_id=$3)",
+        )
+        .bind(self.scope.0)
+        .bind(previous.as_ref().map(|digest| digest.as_bytes()))
+        .bind(proof.user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        if !familiar {
+            email::queue(&mut tx, self.scope.0, proof.user, Notice::SignIn).await?;
+        }
+        if let Some(digest) = previous {
             sqlx::query(
                 "UPDATE session_grants g SET browser_id=$3 FROM browser_sessions b
                  WHERE b.realm_id=$1 AND b.token_digest=$2 AND b.user_id=$4 AND NOT b.revoked
@@ -618,6 +655,7 @@ impl SignIn<'_> {
         &self,
         mut tx: Transaction<'_, Postgres>,
         session: Session,
+        narrowed: Option<Scope>,
     ) -> Result<Tokens, Failure> {
         let realm = self.scope.0;
         let live: bool = sqlx::query_scalar("SELECT change_session($1,$2,$3,$4,$5,false)")
@@ -644,15 +682,16 @@ impl SignIn<'_> {
         .map_err(unavailable)?;
         let (scope, nonce, auth_time): (String, Option<String>, i64) = sqlx::query_as(
             "UPDATE session_grants g SET access_digest=$3,
-               access_until=clock_timestamp()+$4*interval '1 second'
+               access_until=clock_timestamp()+$4*interval '1 second',access_scope=$5
              FROM browser_sessions b WHERE g.realm_id=$1 AND g.session_id=$2
                AND b.realm_id=g.realm_id AND b.browser_id=g.browser_id
-             RETURNING g.scope,g.nonce,floor(extract(epoch FROM b.authenticated_at))::bigint",
+             RETURNING coalesce(g.access_scope,g.scope),g.nonce,floor(extract(epoch FROM b.authenticated_at))::bigint",
         )
         .bind(realm)
         .bind(session.id)
         .bind(access.storage())
         .bind(ACCESS_SECONDS)
+        .bind(narrowed.map(Scope::stored))
         .fetch_one(&mut *tx)
         .await
         .map_err(unavailable)?;
@@ -709,11 +748,18 @@ impl SignIn<'_> {
         if !fresh || !proven || !session.usable || session.client != client {
             return self.reject(tx, &session).await;
         }
-        self.rotate(tx, session).await
+        self.rotate(tx, session, None).await
     }
 
     /// Replace a refresh token once. Presenting a spent one ends the session.
-    pub async fn refresh(&self, client: PublicClient<'_>, token: &[u8]) -> Result<Tokens, Failure> {
+    /// `scope` limits the new access token only. None as the answer means that
+    /// it exceeds the grant, and the refresh token stays usable.
+    pub async fn refresh(
+        &self,
+        client: PublicClient<'_>,
+        token: &[u8],
+        scope: Option<Scope>,
+    ) -> Result<Option<Tokens>, Failure> {
         let client = client.scoped_id(self.scope).map_err(denied)?;
         let digest = Challenge::digest(token).map_err(denied)?;
         let mut tx = self.begin().await?;
@@ -742,14 +788,28 @@ impl SignIn<'_> {
         if spent.rows_affected() != 1 {
             return self.reject(tx, &session).await;
         }
-        self.rotate(tx, session).await
+        if scope == Some(Scope::Profile) {
+            let granted: String = sqlx::query_scalar(
+                "SELECT scope FROM session_grants WHERE realm_id=$1 AND session_id=$2",
+            )
+            .bind(self.scope.0)
+            .bind(session.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+            if Scope::load(&granted)? != Scope::Profile {
+                tx.rollback().await.map_err(unavailable)?;
+                return Ok(None);
+            }
+        }
+        self.rotate(tx, session, scope).await.map(Some)
     }
 
     /// Resolve a current access token. Reading does not extend the session.
     pub async fn subject(&self, token: &[u8]) -> Result<Subject, Failure> {
         let digest = Challenge::digest(token).map_err(denied)?;
         let (user, login, scope): (Uuid, String, String) = sqlx::query_as(
-            "SELECT s.user_id,u.login,g.scope FROM session_grants g
+            "SELECT s.user_id,u.login,coalesce(g.access_scope,g.scope) FROM session_grants g
              JOIN active_sessions s ON s.realm_id=g.realm_id AND s.session_id=g.session_id
              JOIN users u ON u.realm_id=s.realm_id AND u.id=s.user_id
              WHERE g.realm_id=$1 AND g.access_digest=$2 AND statement_timestamp()<g.access_until",
@@ -1002,16 +1062,16 @@ mod tests {
         assert_eq!(subject.login.as_deref(), Some("alice"));
         // An access token is not a refresh token and the reverse.
         assert_eq!(on.subject(&old.1).await, Err(Failure::Denied));
-        assert!(on.refresh(web, &old.0).await.is_err());
-        let next = on.refresh(web, &old.1).await.unwrap();
+        assert!(on.refresh(web, &old.0, None).await.is_err());
+        let next = on.refresh(web, &old.1, None).await.unwrap().unwrap();
         assert_eq!(next.auth_time, first.auth_time);
         let next = (next.access.into_bytes(), next.refresh.into_bytes());
         assert_eq!(on.subject(&old.0).await, Err(Failure::Denied));
         on.subject(&next.0).await.unwrap();
         // A replayed refresh token ends the whole session.
-        assert!(f.peer().refresh(web, &old.1).await.is_err());
+        assert!(f.peer().refresh(web, &old.1, None).await.is_err());
         assert_eq!(on.subject(&next.0).await, Err(Failure::Denied));
-        assert!(on.refresh(web, &next.1).await.is_err());
+        assert!(on.refresh(web, &next.1, None).await.is_err());
 
         // Revocation belongs to the client and leaves its sibling alone.
         let left = f.redeem(&f.code(&browser).await).await.unwrap();
@@ -1103,9 +1163,12 @@ mod tests {
         let tokens = f.redeem(&f.code(&browser).await).await.unwrap();
         let refresh = tokens.refresh.into_bytes();
         let peer = f.peer();
-        let (left, right) = tokio::join!(on.refresh(web, &refresh), peer.refresh(web, &refresh));
+        let (left, right) = tokio::join!(
+            on.refresh(web, &refresh, None),
+            peer.refresh(web, &refresh, None)
+        );
         assert_ne!(left.is_ok(), right.is_ok());
-        let winner = left.or(right).unwrap().access.into_bytes();
+        let winner = left.or(right).unwrap().unwrap().access.into_bytes();
         assert_eq!(on.subject(&winner).await, Err(Failure::Denied));
 
         // Credentials of one realm mean nothing in another.
@@ -1269,7 +1332,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1100)).await;
             assert_eq!(on.browser(&browser).await, Ok(None));
             assert!(on.authorize(&browser, f.request(URI)).await.is_err());
-            assert!(on.refresh(web, &refresh).await.is_err());
+            assert!(on.refresh(web, &refresh, None).await.is_err());
         }
     }
 }

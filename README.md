@@ -33,8 +33,8 @@ In another terminal, run `curl --fail http://127.0.0.1:8080/health/live`.
 Expect `ok`. Stop the server with Ctrl+C. See the [development guide](docs/development.md)
 for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
 
-The server can also [sign in stored accounts](docs/sign-in-service.md). This is off
-by default and not ready for real identities.
+The server can also [sign in stored accounts](docs/sign-in-service.md) and
+[email them](docs/email-delivery.md). Both are off by default and not ready for real identities.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
 

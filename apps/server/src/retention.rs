@@ -57,6 +57,7 @@ mod tests {
             removed: Removed {
                 sessions: 2,
                 browsers: 4,
+                messages: 5,
                 accounts: 1,
             },
             failed: vec![],

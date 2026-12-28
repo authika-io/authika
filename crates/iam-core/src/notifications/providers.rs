@@ -7,7 +7,7 @@ use super::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 mod signed;
 pub use signed::{AmazonSes, AzureEmail, OracleEmail, OracleIdentity};
@@ -18,7 +18,21 @@ pub trait Service: Send + Sync {
     fn verdict(&self, response: &Response) -> Outcome;
 }
 
+/// One loaded provider account can serve the routes of several realms.
+impl Service for Arc<dyn Service> {
+    fn request(&self, message: &Message) -> Option<Request> {
+        (**self).request(message)
+    }
+
+    fn verdict(&self, response: &Response) -> Outcome {
+        (**self).verdict(response)
+    }
+}
+
 /// One realm, one sender and one provider account.
+///
+/// A message can contain a password reset link. Where the provider documents a
+/// switch, the request turns off click tracking, which would rewrite the link.
 pub struct Adapter<D, T> {
     route: Route<D>,
     service: Box<dyn Service>,
@@ -295,7 +309,11 @@ impl Service for SendGrid {
             }],
             "from": {"email": m.from.as_str()},
             "subject": m.subject,
-            "content": [{"type": "text/html", "value": m.html}]
+            "content": [{"type": "text/html", "value": m.html}],
+            "tracking_settings": {
+                "click_tracking": {"enable": false, "enable_text": false},
+                "open_tracking": {"enable": false}
+            }
         });
         Some(post(host, "/v3/mail/send", bearer(&self.key), body))
     }
@@ -328,6 +346,7 @@ impl Service for Mailgun {
             ("to", m.to.as_str()),
             ("subject", m.subject),
             ("html", m.html),
+            ("o:tracking", "no"),
             ("v:authika_ref", &reference),
         ] {
             form += &format!(
@@ -360,6 +379,8 @@ impl Service for Postmark {
             "To": m.to.as_str(),
             "Subject": m.subject,
             "HtmlBody": m.html,
+            "TrackOpens": false,
+            "TrackLinks": "None",
             "Metadata": {"authika_ref": m.reference}
         });
         let credential = ("X-Postmark-Server-Token", self.token.expose().into());
@@ -395,6 +416,8 @@ impl Service for Mailjet {
             "To": [{"Email": m.to.as_str()}],
             "Subject": m.subject,
             "HTMLPart": m.html,
+            "TrackOpens": "disabled",
+            "TrackClicks": "disabled",
             "CustomID": m.reference
         }]});
         let credential = basic(self.key.expose(), &self.secret);
@@ -419,7 +442,7 @@ impl Service for SparkPost {
             SparkPostRegion::Eu => "api.eu.sparkpost.com",
         };
         let body = json!({
-            "options": {"transactional": true},
+            "options": {"transactional": true, "open_tracking": false, "click_tracking": false},
             "recipients": [{"address": {"email": m.to.as_str()}}],
             "content": {
                 "from": {"email": m.from.as_str()},
@@ -608,6 +631,8 @@ impl Service for ZeptoMail {
             "to": [{"email_address": {"address": m.to.as_str()}}],
             "subject": m.subject,
             "htmlbody": m.html,
+            "track_opens": false,
+            "track_clicks": false,
             "client_reference": m.reference
         });
         let value = format!("Zoho-enczapikey {}", self.key.expose());
@@ -629,6 +654,8 @@ impl Service for MailchimpTransactional {
                 "to": [{"email": m.to.as_str()}],
                 "subject": m.subject,
                 "html": m.html,
+                "track_opens": false,
+                "track_clicks": false,
                 "metadata": {"authika_ref": m.reference}
             }
         });

@@ -34,6 +34,7 @@ from tools.rehearsal import free_port, postgres_bin, wait
 SERVER = ROOT / "target/debug/authika-server"
 CALLBACK = "http://127.0.0.1:9000/callback"
 OTHER_CALLBACK = "https://other.example.test/return"
+GOODBYE = "http://127.0.0.1:9000/bye"
 PASSWORD = "synthetic credential alpha"
 CHANGED = "synthetic credential beta"
 
@@ -66,6 +67,8 @@ class Stack:
                 self.provision("realm", realm)
                 self.provision("client", realm, "web", CALLBACK)
                 self.provision("client", realm, "other", OTHER_CALLBACK)
+                self.provision("client", realm, "backend", OTHER_CALLBACK)
+                self.provision("logout", realm, "web", GOODBYE)
                 self.provision("password", realm, "alice", password=PASSWORD)
             self.start()
         except BaseException:
@@ -222,8 +225,9 @@ class Browser:
         assert reply.status == 303, (reply.status, reply.body)
         return reply.query()["code"]
 
-    def token(self, realm="east", **form):
-        return Browser(self.stack).request("POST", f"/realms/{realm}/token", dict(client_id="web") | form)
+    def token(self, realm="east", headers=None, **form):
+        form = {k: v for k, v in (dict(client_id="web") | form).items() if v is not None}
+        return Browser(self.stack).request("POST", f"/realms/{realm}/token", form, headers)
 
     def redeem(self, code, realm="east", /, **change):
         return self.token(realm, **dict(grant_type="authorization_code", code=code, redirect_uri=CALLBACK,
@@ -373,6 +377,8 @@ class SignIn(unittest.TestCase):
         self.assertEqual(self.browser.authorize(prompt="none").query()["error"], "login_required")
 
     def test_failed_passwords_look_alike(self):
+        self.stack.provision("password", "east", "carol", password=PASSWORD)
+        self.stack.sql("UPDATE users SET state='disabled' WHERE login='carol'")
         page = self.browser.authorize()
 
         def attempt(login, password):
@@ -380,16 +386,19 @@ class SignIn(unittest.TestCase):
             reply = self.browser.submit(page, login=login, password=password)
             return time.monotonic() - start, reply
         attempt("alice", CHANGED)
-        cases = {"known": "alice", "unknown": "nobody", "impossible": "Alice\0"}
-        seen = {name: [attempt(login, CHANGED) for _ in range(4)] for name, login in cases.items()}
+        cases = {"known": "alice", "unknown": "nobody", "disabled": "carol", "impossible": "Alice\0"}
+        seen = {name: [] for name in cases}
+        # Interleaved, so that a busy moment on the machine affects every case.
+        for _ in range(5):
+            for name, login in cases.items():
+                seen[name].append(attempt(login, CHANGED))
         bodies = {reply.body for group in seen.values() for _, reply in group}
         self.assertEqual({reply.status for group in seen.values() for _, reply in group}, {400})
         self.assertEqual(len(bodies), 1)
         self.assertNotIn("alice", bodies.pop())
         median = {name: sorted(t for t, _ in group)[2] for name, group in seen.items()}
         self.assertLess(max(median.values()) / min(median.values()), 1.5, median)
-        for _ in range(6):
-            attempt("alice", CHANGED)
+        self.stack.sql("UPDATE sign_in_budgets SET attempts=10")
         took, reply = attempt("alice", PASSWORD)
         self.assertEqual((reply.status, reply.location()), (400, None))
         # A spent budget still costs a full check.
@@ -419,6 +428,20 @@ class SignIn(unittest.TestCase):
         tokens = browser.tokens()
         reply = browser.token(grant_type="refresh_token", refresh_token=tokens["refresh_token"], scope="openid admin")
         self.assertError(reply, "invalid_scope")
+        # An access token can cover less than the grant, never more.
+        for granted, allowed in (("openid", {}), ("openid profile", {"preferred_username": "alice"})):
+            tokens = browser.tokens(scope=granted)
+            subject = browser.userinfo(tokens["access_token"]).json()
+            self.assertEqual(subject, {"sub": subject["sub"]} | allowed)
+            renew = dict(grant_type="refresh_token", refresh_token=tokens["refresh_token"])
+            for wrong in ("profile", "openid admin") + (() if allowed else ("openid profile",)):
+                self.assertError(browser.token(scope=wrong, **renew), "invalid_scope")
+            for scope, claims in (("openid", {}), (None, allowed)):
+                tokens = browser.token(scope=scope, **renew).json()
+                self.assertEqual(tokens["scope"], scope or granted)
+                info = browser.userinfo(tokens["access_token"]).json()
+                self.assertEqual(info, {"sub": subject["sub"]} | claims)
+                renew["refresh_token"] = tokens["refresh_token"]
         path = "/realms/east/revoke"
         for token in ("unknown", tokens["refresh_token"], tokens["refresh_token"]):
             self.assertEqual(browser.request("POST", path, dict(client_id="web", token=token)).status, 200)
@@ -426,6 +449,111 @@ class SignIn(unittest.TestCase):
         plain = browser.request("GET", "/realms/east/userinfo")
         self.assertEqual((plain.status, plain.headers["WWW-Authenticate"]), (401, "Bearer"))
         self.assertIn("invalid_token", browser.userinfo("x").headers["WWW-Authenticate"])
+
+    def test_clients_with_a_secret(self):
+        stack, browser = self.stack, self.browser
+        secret = stack.provision("secret", "east", "backend").strip()
+        self.assertEqual(len(secret), 43)
+
+        def basic(secret, name="backend"):
+            return {"Authorization": "Basic " + base64.b64encode(f"{name}:{secret}".encode()).decode()}
+        application = dict(client_id="backend", redirect_uri=OTHER_CALLBACK)
+        code = browser.code(**application)
+        refused = [({}, None), ({"client_secret": "x"}, None), ({"client_secret": "A" * 43}, None),
+                   ({}, basic("A" * 43)), ({}, basic(secret, "other")), ({}, basic("")),
+                   ({}, {"Authorization": "Basic x"}), ({}, {"Authorization": "Bearer " + secret}),
+                   (dict(client_id="web"), basic(secret)), (dict(client_id="web", client_secret=secret), None)]
+        for change, headers in refused:
+            reply = browser.redeem(code, headers=headers, **application | change)
+            self.assertError(reply, "invalid_client", 401)
+            self.assertTrue(reply.headers["WWW-Authenticate"].startswith("Basic"))
+        self.assertError(browser.redeem(code, headers=basic(secret), client_secret=secret, **application),
+                         "invalid_request")
+        # None of those reached the code.
+        tokens = browser.redeem(code, headers=basic(secret), **application | dict(client_id=None)).json()
+        self.verify(tokens["id_token"], client="backend")
+        renew = dict(grant_type="refresh_token", refresh_token=tokens["refresh_token"], client_id="backend")
+        self.assertError(browser.token(**renew), "invalid_client", 401)
+        reply = browser.token(client_secret=secret, **renew)
+        self.assertEqual(reply.status, 200)
+        # The replaced secret still works for a moment, the one before does not.
+        first, secret = secret, stack.provision("secret", "east", "backend").strip()
+        renew["refresh_token"] = reply.json()["refresh_token"]
+        renew["refresh_token"] = browser.token(client_secret=first, **renew).json()["refresh_token"]
+        stack.provision("secret", "east", "backend")
+        self.assertError(browser.token(client_secret=first, **renew), "invalid_client", 401)
+        path = "/realms/east/revoke"
+        form = dict(token=renew["refresh_token"], client_id="backend")
+        self.assertEqual(browser.request("POST", path, form).status, 401)
+        reply = browser.request("POST", path, form | dict(client_secret=secret))
+        self.assertEqual(reply.status, 200)
+        # The same name in the other realm is still a public client.
+        self.assertError(browser.token("west", client_id="backend", grant_type="refresh_token",
+                                       refresh_token="A" * 43), "invalid_grant")
+
+    def test_sign_out_started_by_an_application(self):
+        browser, path = self.browser, "/realms/east/logout"
+
+        def leave(method="GET", **fields):
+            reply = browser.request(method, path + ("?" + urlencode(fields) if method == "GET" else ""),
+                                    fields if method == "POST" else None)
+            if method == "POST":
+                self.assertEqual(reply.status, 303)
+                reply = browser.request("GET", reply.location())
+            return reply
+        tokens = browser.tokens()
+        hint = dict(id_token_hint=tokens["id_token"])
+        head, body, signature = tokens["id_token"].split(".")
+        west = Browser(self.stack).tokens("west")
+        for fields in [dict(post_logout_redirect_uri=GOODBYE), dict(client_id="other", post_logout_redirect_uri=GOODBYE),
+                       hint | dict(post_logout_redirect_uri=GOODBYE + "/"), hint | dict(post_logout_redirect_uri=CALLBACK),
+                       hint | dict(client_id="other"), dict(id_token_hint=f"{head}.{body}.{signature[::-1]}"),
+                       dict(id_token_hint=west["id_token"]), dict(id_token_hint="x"), hint | dict(state="x" * 2049)]:
+            reply = leave(**fields)
+            self.assertEqual((reply.status, reply.location()), (400, None), fields)
+        # Without a hint the person decides, and the application gets its answer.
+        marker = '"><script>'
+        page = leave(client_id="web", post_logout_redirect_uri=GOODBYE, state=marker)
+        self.assertEqual((page.status, page.location()), (200, None))
+        self.assertIn("form-action 'self' http://127.0.0.1:9000;", page.headers["Content-Security-Policy"])
+        self.assertNotIn("<script", page.body)
+        self.assertEqual(browser.submit(page, proof="x").status, 403)
+        self.assertEqual(browser.userinfo(tokens["access_token"]).status, 200)
+        reply = browser.submit(page)
+        self.assertEqual((reply.status, reply.location().split("?")[0], reply.query()), (303, GOODBYE, dict(state=marker)))
+        self.assertEqual(browser.userinfo(tokens["access_token"]).status, 401)
+        # The token of someone else only leads to the question.
+        self.stack.provision("password", "east", "dave", password=PASSWORD)
+        page = browser.authorize()
+        dave = browser.redeem(browser.submit(page, login="dave").query()["code"]).json()
+        self.assertEqual(leave(**hint).status, 200)
+        self.assertEqual(browser.userinfo(dave["access_token"]).status, 200)
+        # A genuine hint needs no question, with either method.
+        for method in ("GET", "POST"):
+            tokens = browser.tokens(prompt="login")
+            reply = leave(method, id_token_hint=tokens["id_token"], post_logout_redirect_uri=GOODBYE)
+            self.assertEqual((reply.status, reply.location()), (303, GOODBYE))
+            self.assertEqual(browser.userinfo(tokens["access_token"]).status, 401)
+            self.assertEqual(browser.authorize(prompt="none").query()["error"], "login_required")
+
+    def test_password_flood_leaves_other_requests_alone(self):
+        tokens, page = self.browser.tokens(), self.browser.authorize(prompt="login")
+
+        def attempt(number):
+            reply = self.browser.submit(page, login=f"flood-{number}", password=CHANGED)
+            return reply.status, reply.headers["Retry-After"]
+        with ThreadPoolExecutor(24) as pool:
+            flood = [pool.submit(attempt, number) for number in range(24)]
+            time.sleep(0.5)
+            start = time.monotonic()
+            for _ in range(5):
+                self.assertEqual(self.browser.userinfo(tokens["access_token"]).status, 200)
+                self.assertEqual(self.browser.request("GET", "/health/live").status, 200)
+            self.assertLess(time.monotonic() - start, 3)
+            answers = {future.result() for future in flood}
+        # The surplus is refused at once instead of queueing without end.
+        self.assertEqual(answers, {(400, None), (503, "5")})
+        self.assertEqual(self.browser.submit(page).status, 303)
 
     def test_realms_are_separate(self):
         browser = self.browser

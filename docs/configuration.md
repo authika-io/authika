@@ -9,6 +9,7 @@ startup. Diagnostics identify the setting without printing rejected input.
 | `AUTHIKA_BIND` | `127.0.0.1:8080` | Numeric IPv4 or bracketed IPv6 address and port 1–65535, for example `[::1]:8080`. |
 | `AUTHIKA_DATABASE_URL` | Unset | `postgres://` or `postgresql://` with host, optional nonzero port and a single database name, for example `postgresql://localhost:5432/authika`. |
 | `AUTHIKA_DRAIN_SECONDS` | `5` | Whole seconds from 0 through 60. |
+| `AUTHIKA_EMAIL_FILE` | Unset | Mail account of the [email worker](email-delivery.md). The server ignores it. |
 | `AUTHIKA_MAX_IN_FLIGHT` | `256` | Requests served at once, from 1 through 4096. |
 | `AUTHIKA_METRICS_BIND` | Unset | Loopback address, see [metrics](prometheus.md). |
 | `AUTHIKA_OTLP_ENDPOINT` | Unset | Loopback address, see [tracing](tracing.md). |
@@ -26,9 +27,10 @@ Keep the loopback default unless you intend to expose the listener.
 Set `AUTHIKA_PUBLIC_URL` and `AUTHIKA_SIGNING_KEYS` together, with a database
 URL. Without them the server exposes only its health endpoints.
 
-The server accepts two arguments instead of starting the listener.
+The server accepts three arguments instead of starting the listener.
 `retention` runs [scheduled retention](privacy.md) once. `provision` creates
-[realms, applications and accounts](sign-in-service.md).
+[realms, applications and accounts](sign-in-service.md). `email` runs the
+[email worker](email-delivery.md).
 
 ## Verification
 

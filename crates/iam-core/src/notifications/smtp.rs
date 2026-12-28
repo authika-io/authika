@@ -7,6 +7,7 @@ use super::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     io::{self, Read, Write},
+    sync::Arc,
     time::Instant,
 };
 
@@ -37,11 +38,13 @@ pub struct Server {
 
 pub struct Smtp<D> {
     route: Route<D>,
-    server: Server,
+    server: Arc<Server>,
 }
 
 impl<D: Directory> Smtp<D> {
-    pub fn new(route: Route<D>, server: Server) -> Result<Self, Denied> {
+    /// Share one loaded server between the routes of several realms.
+    pub fn new(route: Route<D>, server: impl Into<Arc<Server>>) -> Result<Self, Denied> {
+        let server = server.into();
         let plaintext = matches!(server.security, Security::LoopbackPlaintext);
         if !valid_host(&server.host)
             || server.port == 0
@@ -58,7 +61,7 @@ impl<D: Directory> Smtp<D> {
             port,
             security,
             login,
-        } = &self.server;
+        } = &*self.server;
         let dial = |host: &str| Timed::connect(host, *port, deadline).map_err(unsent);
         // The sending domain is a valid name that reveals no internal host.
         let hello = format!("EHLO {}\r\n", message.from.domain());

@@ -17,6 +17,8 @@ need a human review before they hold real identities.
 | `user_passwords` verifiers and change time | Check [sign-in](sign-in-service.md) passwords | Sign-in service, privacy operators without the verifiers | Until account erasure |
 | `browser_sessions` times | Keep and revoke signed-in browsers | Sign-in service, privacy operators | Expiry plus `session_days`, once no client session refers to it |
 | `session_grants` and `refresh_tokens` callback, scope and token digests | Bind tokens to one client session | Sign-in service, privacy operators without digests and nonce | Removed with the session |
+| `user_contacts` address and language | Send [notices and reset links](email-delivery.md) | Sign-in service, email worker, privacy operators, the mail provider when a message is sent | Until account erasure |
+| `email_messages` template, state, times and proof digest | Send each message once and check reset links | Sign-in service, email worker, privacy operators without the digest | Expiry plus `session_days` |
 | `privacy_erasures` | Track a request and its deadline | Privacy operators | Removed with the account |
 | `privacy_schedulers` operator IDs | Name who runs scheduled deletion in a realm | Privacy operators | Until revoked |
 | `privacy_holds` user and operator IDs | Show who stopped or resumed deletion | Holds operators | Kept. Set a period in legal review |
@@ -45,7 +47,8 @@ field is null when no [demo account](../examples/authentication/accounts.sql)
 exists. Otherwise it includes the destination ID, verification state, revision,
 password length requirement and proof issue time. Explicit fields exclude
 password hashes, token digests, nonces and proof digests. The `password`,
-`browsers` and `grants` fields describe sign-in state. The registration setting is realm policy.
+`browsers` and `grants` fields describe sign-in state. `contact` and `messages`
+hold the email address and what was sent. The registration setting is realm policy.
 Review each schema change before adding new fields. The export omits holds,
 because disclosure can harm an investigation. Tell the requester if policy
 allows. Verify the subject's identity before delivery and never log the document.
@@ -56,6 +59,7 @@ allows. Verify the subject's identity before delivery and never log the document
 2. Call `request_erasure`. The deadline is the realm's grace period of 1 to 30
    days. A repeated request keeps the first deadline.
 3. The scheduler deletes the demo profile including its credentials, sessions,
+   the email address and messages,
    the request and the account in one
    transaction and leaves a tombstone. The same user ID cannot be created again.
 

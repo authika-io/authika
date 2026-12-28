@@ -1,4 +1,4 @@
-//! The authorization endpoint, the sign-in form and sign-out.
+//! The authorization endpoint and the sign-in form.
 use super::{
     encode,
     form::{self, outage, Fields},
@@ -67,15 +67,15 @@ impl Accepted<'_> {
     fn error(&self, realm: &Realm, code: &str) -> Response {
         self.answer(realm, &[("error", code)])
     }
+}
 
-    /// Scheme, host and port of the callback for the form rule.
-    fn origin(&self) -> &str {
-        let start = self.redirect.find("://").map_or(0, |at| at + 3);
-        let end = self.redirect[start..]
-            .find('/')
-            .map_or(self.redirect.len(), |at| start + at);
-        &self.redirect[..end]
-    }
+/// Scheme, host and port of a registered address for the form rule.
+pub fn origin(redirect: &str) -> &str {
+    let start = redirect.find("://").map_or(0, |at| at + 3);
+    let end = redirect[start..]
+        .find('/')
+        .map_or(redirect.len(), |at| start + at);
+    &redirect[..end]
 }
 
 /// Nothing here may redirect, because the callback is not trusted yet.
@@ -193,6 +193,7 @@ fn prompt(
     headers: &HeaderMap,
     accepted: &Accepted<'_>,
     fields: &Fields,
+    recovery: bool,
     notice: Notice,
 ) -> Response {
     bound(realm, headers, |proof| {
@@ -201,13 +202,18 @@ fn prompt(
             accepted.client,
             &fields.query(),
             proof,
-            accepted.origin(),
+            origin(accepted.redirect),
+            recovery,
             notice,
         )
     })
 }
 
-fn bound(realm: &Realm, headers: &HeaderMap, render: impl FnOnce(&str) -> Response) -> Response {
+pub fn bound(
+    realm: &Realm,
+    headers: &HeaderMap,
+    render: impl FnOnce(&str) -> Response,
+) -> Response {
     let known = realm
         .read_cookie(headers, "form")
         .and_then(|cookie| form_binding::proof(&cookie));
@@ -228,7 +234,7 @@ fn bound(realm: &Realm, headers: &HeaderMap, render: impl FnOnce(&str) -> Respon
 }
 
 /// Whether this browser loaded the form from this service.
-fn genuine(realm: &Realm, headers: &HeaderMap, fields: &Fields) -> bool {
+pub fn genuine(realm: &Realm, headers: &HeaderMap, fields: &Fields) -> bool {
     let origin = headers.get(header::ORIGIN);
     if origin.is_some_and(|value| value.as_bytes() != realm.service.origin.as_bytes()) {
         return false;
@@ -281,10 +287,14 @@ async fn start(realm: Realm, headers: HeaderMap, fields: Fields) -> Result<Respo
     if valid.prompt.silent {
         return Ok(accepted.error(&realm, "login_required"));
     }
-    Ok(prompt(&realm, &headers, &accepted, &fields, Notice::None))
+    let recovery = realm.sign_in().email_enabled().await.map_err(outage)?;
+    let notice = Notice::None;
+    Ok(prompt(
+        &realm, &headers, &accepted, &fields, recovery, notice,
+    ))
 }
 
-fn either(result: Result<Response, Response>) -> Response {
+pub fn either(result: Result<Response, Response>) -> Response {
     result.unwrap_or_else(|response| response)
 }
 
@@ -310,7 +320,8 @@ async fn submit(realm: Realm, request: Request) -> Result<Response, Response> {
         Ok(valid) => valid,
         Err(code) => return Ok(accepted.error(&realm, code)),
     };
-    let again = |notice| prompt(&realm, &headers, &accepted, &fields, notice);
+    let recovery = realm.sign_in().email_enabled().await.map_err(outage)?;
+    let again = |notice| prompt(&realm, &headers, &accepted, &fields, recovery, notice);
     if !genuine(&realm, &headers, &form) {
         return Ok(again(Notice::Stale));
     }
@@ -343,36 +354,6 @@ async fn submit(realm: Realm, request: Request) -> Result<Response, Response> {
 
 pub async fn sign_in(Extension(realm): Extension<Realm>, request: Request) -> Response {
     either(submit(realm, request).await)
-}
-
-pub async fn confirm(Extension(realm): Extension<Realm>, headers: HeaderMap) -> Response {
-    bound(&realm, &headers, |proof| {
-        page::confirm_sign_out(&realm, proof, Notice::None)
-    })
-}
-
-pub async fn sign_out(Extension(realm): Extension<Realm>, request: Request) -> Response {
-    either(leave(realm, request).await)
-}
-
-async fn leave(realm: Realm, request: Request) -> Result<Response, Response> {
-    let (headers, form) = form::read(request).await?;
-    if !genuine(&realm, &headers, &form) {
-        return Ok(bound(&realm, &headers, |proof| {
-            page::confirm_sign_out(&realm, proof, Notice::Stale)
-        }));
-    }
-    // Keep the cookie until the database has confirmed the end of the session.
-    if let Some(browser) = realm.browser(&headers) {
-        realm.sign_in().sign_out(&browser).await.map_err(outage)?;
-    }
-    let mut response = page::signed_out();
-    for kind in ["session", "form"] {
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, realm.set_cookie(kind, None));
-    }
-    Ok(response)
 }
 
 #[cfg(test)]
@@ -435,7 +416,7 @@ mod tests {
 
     #[test]
     fn form_target_is_the_callback_origin() {
-        for (redirect, origin) in [
+        for (redirect, expected) in [
             ("https://app.example.test/a/b", "https://app.example.test"),
             ("http://127.0.0.1:9000/callback", "http://127.0.0.1:9000"),
         ] {
@@ -444,7 +425,7 @@ mod tests {
                 redirect,
                 state: None,
             };
-            assert_eq!(accepted.origin(), origin);
+            assert_eq!(origin(accepted.redirect), expected);
         }
     }
 }
