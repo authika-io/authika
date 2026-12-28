@@ -71,8 +71,8 @@ next attempt waits five seconds.
 JWT and a known `kid`. Issuer and nonce match exactly. The audience is the client
 alone, as text or as a list with one entry. The subject is text of 1 to 256
 characters. The token is valid for at most 300 seconds, has not expired and was
-issued at most 60 seconds in the future, because clocks differ. Ignore unknown
-claims. Never select an issuer or key source from a token.
+issued at most 60 seconds in the future, because clocks differ. The same limit
+applies to `nbf` when it is present. Ignore unknown claims. Never select an issuer or key source from a token.
 
 **Session.** Send the access token to UserInfo only after the ID token passed. The
 subject must be the same. Ignore other fields. HTTP 401 and 403, and a 200 without
