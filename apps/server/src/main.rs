@@ -7,6 +7,8 @@ mod error;
 mod lifecycle;
 mod listener;
 mod metrics;
+mod oidc;
+mod provision;
 mod retention;
 mod trace;
 
@@ -28,10 +30,17 @@ fn app(probe: Readiness) -> Router {
         Lifecycle::default(),
         Admission::default(),
         Tracer::default(),
+        Router::new(),
     )
 }
 
-fn service(probe: Readiness, state: Lifecycle, gate: Admission, tracer: Tracer) -> Router {
+fn service(
+    probe: Readiness,
+    state: Lifecycle,
+    gate: Admission,
+    tracer: Tracer,
+    sign_in: Router,
+) -> Router {
     Router::new()
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/startup", get(|| async { "ok" }))
@@ -47,6 +56,7 @@ fn service(probe: Readiness, state: Lifecycle, gate: Admission, tracer: Tracer) 
         )
         .fallback(error::fallback)
         .method_not_allowed_fallback(error::method_not_allowed)
+        .merge(sign_in)
         .layer(from_fn_with_state(gate, admission::admit))
         .layer(from_fn_with_state(tracer, trace::observe))
         .layer(axum::middleware::from_fn(correlation::correlate))
@@ -55,11 +65,17 @@ fn service(probe: Readiness, state: Lifecycle, gate: Admission, tracer: Tracer) 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = config::Config::load()?;
-    let mut arguments = std::env::args_os().skip(1);
-    match (arguments.next(), arguments.next()) {
-        (None, _) => {}
-        (Some(name), None) if name == "retention" => return Ok(retention::run(settings).await?),
-        _ => return Err("Expected no argument or retention".into()),
+    let arguments: Option<Vec<String>> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.into_string().ok())
+        .collect();
+    match arguments.as_deref() {
+        Some([]) => {}
+        Some([name]) if name == "retention" => return Ok(retention::run(settings).await?),
+        Some([name, rest @ ..]) if name == "provision" => {
+            return Ok(provision::run(settings, rest).await?)
+        }
+        _ => return Err("Expected no argument, retention or provision".into()),
     }
     let state = Lifecycle::new(var_os("AUTHIKA_DRAIN_SECONDS"))?;
     let gate = Admission::new(var_os("AUTHIKA_MAX_IN_FLIGHT"))?;
@@ -68,6 +84,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         var_os("AUTHIKA_TRACE_RATIO"),
     )?;
     let probe = Readiness::new(settings.database_url.as_deref())?;
+    let sign_in = match settings.sign_in {
+        Some(settings) => oidc::routes(settings)?,
+        None => Router::new(),
+    };
     // Install handlers before the listener so an early signal is not lost.
     let stop = state.listen()?;
     let listener = tokio::net::TcpListener::bind(settings.bind).await?;
@@ -77,7 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (tracer, exporter) = Tracer::start(tracing);
     let counts = metrics::Metrics::new(gate.clone(), tracer.clone());
-    let mut routes = service(probe, state, gate, tracer);
+    let mut routes = service(probe, state, gate, tracer, sign_in);
     if internal.is_some() {
         routes = routes.layer(from_fn_with_state(counts.clone(), metrics::observe));
     }
@@ -139,6 +159,7 @@ mod tests {
             state.clone(),
             Admission::default(),
             Tracer::default(),
+            Router::new(),
         );
         for (draining, expected) in [(false, 200), (true, 503)] {
             if draining {

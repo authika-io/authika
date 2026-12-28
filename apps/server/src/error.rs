@@ -39,6 +39,10 @@ pub async fn method_not_allowed() -> impl IntoResponse {
     ([(header::ALLOW, "GET, HEAD")], ApiError::MethodNotAllowed)
 }
 
+pub fn not_found() -> Response {
+    ApiError::NotFound.into_response()
+}
+
 pub fn unavailable() -> Response {
     ApiError::Unavailable.into_response()
 }

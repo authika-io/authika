@@ -22,7 +22,7 @@ See [roadmap](ROADMAP.md), [architecture](docs/architecture.md), [contributing](
 Try the [Keycloak dry run and rollback rehearsal](docs/migration-compatibility.md) with synthetic data.
 
 ## Developer quick start
-From the repository root, start the health-only server with Rust via rustup
+From the repository root, start the server with Rust via rustup
 and a C toolchain. Docker and a database are optional for this path.
 
 ```sh
@@ -32,6 +32,9 @@ cargo run --locked -p authika-server
 In another terminal, run `curl --fail http://127.0.0.1:8080/health/live`.
 Expect `ok`. Stop the server with Ctrl+C. See the [development guide](docs/development.md)
 for offline builds and the Docker Compose stack with PostgreSQL and Mailpit.
+
+The server can also [sign in stored accounts](docs/sign-in-service.md). This is off
+by default and not ready for real identities.
 
 For a separate local protocol exercise, see the [synthetic OIDC demo](docs/oidc-demo.md).
 

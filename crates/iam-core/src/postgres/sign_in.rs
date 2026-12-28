@@ -345,12 +345,36 @@ impl SignIn<'_> {
         })
     }
 
-    /// Start a browser session with a fresh secret. Never reuse an earlier one.
-    pub async fn open_browser(&self, proof: Authenticated) -> Result<Delivery, Failure> {
+    /// Find an active account for an operator. Never expose this to visitors.
+    pub async fn account(&self, login: &str) -> Result<Option<RealmUser>, Failure> {
+        let user: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE realm_id=$1 AND login=$2 AND state='active'",
+        )
+        .bind(self.scope.0)
+        .bind(login)
+        .fetch_optional(&self.repository.pool)
+        .await
+        .map_err(unavailable)?;
+        Ok(user.map(|user| RealmUser {
+            realm: self.scope.0,
+            user,
+        }))
+    }
+
+    /// Start a browser session with a fresh secret. It replaces the session of
+    /// `previous`: the same user keeps their client sessions, and those of
+    /// another user end.
+    pub async fn open_browser(
+        &self,
+        proof: Authenticated,
+        previous: Option<&[u8]>,
+    ) -> Result<Delivery, Failure> {
         if proof.realm != self.scope.0 {
             return Err(Failure::Denied);
         }
         let (digest, delivery) = secret()?;
+        let browser = Uuid::new_v4();
+        let mut tx = self.begin().await?;
         let opened = sqlx::query(
             "INSERT INTO browser_sessions(realm_id,browser_id,user_id,token_digest,
                authenticated_at,last_activity,idle_seconds,expires_at)
@@ -362,18 +386,35 @@ impl SignIn<'_> {
                AND r.state='active' AND u.state='active' FOR SHARE OF r,u,p",
         )
         .bind(self.scope.0)
-        .bind(Uuid::new_v4())
+        .bind(browser)
         .bind(proof.user)
         .bind(proof.revision)
         .bind(digest.storage())
         .bind(BROWSER_IDLE)
         .bind(ABSOLUTE)
-        .execute(&self.repository.pool)
+        .execute(&mut *tx)
         .await
         .map_err(unavailable)?;
-        (opened.rows_affected() == 1)
-            .then_some(delivery)
-            .ok_or(Failure::Denied)
+        if opened.rows_affected() != 1 {
+            return Err(Failure::Denied);
+        }
+        if let Some(digest) = previous.and_then(|token| Challenge::digest(token).ok()) {
+            sqlx::query(
+                "UPDATE session_grants g SET browser_id=$3 FROM browser_sessions b
+                 WHERE b.realm_id=$1 AND b.token_digest=$2 AND b.user_id=$4 AND NOT b.revoked
+                   AND g.realm_id=b.realm_id AND g.browser_id=b.browser_id",
+            )
+            .bind(self.scope.0)
+            .bind(digest.as_bytes())
+            .bind(browser)
+            .bind(proof.user)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+            self.end_browser(&mut tx, digest.as_bytes()).await?;
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(delivery)
     }
 
     /// Read a browser session without extending it.
@@ -755,13 +796,22 @@ impl SignIn<'_> {
             return Ok(());
         };
         let mut tx = self.begin().await?;
+        self.end_browser(&mut tx, digest.as_bytes()).await?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn end_browser(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        digest: &[u8],
+    ) -> Result<(), Failure> {
         let browser: Option<Uuid> = sqlx::query_scalar(
             "SELECT browser_id FROM browser_sessions
              WHERE realm_id=$1 AND token_digest=$2 FOR UPDATE",
         )
         .bind(self.scope.0)
-        .bind(digest.as_bytes())
-        .fetch_optional(&mut *tx)
+        .bind(digest)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(unavailable)?;
         let Some(browser) = browser else {
@@ -777,11 +827,11 @@ impl SignIn<'_> {
             sqlx::query(statement)
                 .bind(self.scope.0)
                 .bind(browser)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await
                 .map_err(unavailable)?;
         }
-        tx.commit().await.map_err(unavailable)
+        Ok(())
     }
 }
 
@@ -888,7 +938,7 @@ mod tests {
 
         async fn browser(&self) -> [u8; 32] {
             let proof = self.on().authenticate("alice", PASSWORD.into()).await;
-            let opened = self.on().open_browser(proof.unwrap()).await;
+            let opened = self.on().open_browser(proof.unwrap(), None).await;
             opened.unwrap().into_bytes()
         }
 
@@ -974,6 +1024,25 @@ mod tests {
         on.revoke(web, &left).await.unwrap();
         on.revoke(web, &left).await.unwrap();
         assert_eq!(on.subject(&left).await, Err(Failure::Denied));
+        on.subject(&right).await.unwrap();
+
+        // Signing in again keeps the applications and retires the old secret.
+        let proof = on.authenticate("alice", PASSWORD.into()).await.unwrap();
+        let renewed = on.open_browser(proof, Some(&browser)).await.unwrap();
+        assert_eq!(on.browser(&browser).await, Ok(None));
+        on.subject(&right).await.unwrap();
+        let browser = renewed.into_bytes();
+
+        // Another person on the same browser ends them.
+        let bob = f.scope.subject(Uuid::new_v4());
+        f.repo.create_user(f.scope, bob, "bob").await.unwrap();
+        on.set_password(bob, 15, OTHER.into(), clear).await.unwrap();
+        let switched = f.browser().await;
+        let access = f.redeem(&f.code(&switched).await).await.unwrap().access;
+        let access = access.into_bytes();
+        let proof = on.authenticate("bob", OTHER.into()).await.unwrap();
+        on.open_browser(proof, Some(&switched)).await.unwrap();
+        assert_eq!(on.subject(&access).await, Err(Failure::Denied));
         on.subject(&right).await.unwrap();
 
         let another = f.browser().await;
@@ -1104,9 +1173,9 @@ mod tests {
                 .await
                 .unwrap()
         };
-        let crossed = west.on().open_browser(proof().await).await;
+        let crossed = west.on().open_browser(proof().await, None).await;
         assert_eq!(crossed.err(), Some(Failure::Denied));
-        assert!(east.on().open_browser(proof().await).await.is_ok());
+        assert!(east.on().open_browser(proof().await, None).await.is_ok());
     }
 
     #[tokio::test]
@@ -1141,7 +1210,7 @@ mod tests {
         on.set_password(f.user, 15, OTHER.into(), clear)
             .await
             .unwrap();
-        assert!(on.open_browser(stale).await.is_err());
+        assert!(on.open_browser(stale, None).await.is_err());
         assert!(ended(live).await);
         assert!(on.authenticate("alice", PASSWORD.into()).await.is_err());
         f.sql("DELETE FROM user_passwords WHERE realm_id=$1").await;

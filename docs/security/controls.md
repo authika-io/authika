@@ -2,7 +2,7 @@
 
 This table maps security requirements to tests for issues #3, #284, #285,
 #286, #287 and #294. It covers the synthetic issuer, the in-memory domain
-models and the PostgreSQL adapter. The health server exposes no login.
+models and the PostgreSQL adapter. The [sign-in service](../sign-in-service.md) is off by default.
 
 **Tested** means a named test runs in CI and covers the row for this code.
 **Partial** and **open** rows block a production release. None of these

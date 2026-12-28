@@ -12,6 +12,8 @@ startup. Diagnostics identify the setting without printing rejected input.
 | `AUTHIKA_MAX_IN_FLIGHT` | `256` | Requests served at once, from 1 through 4096. |
 | `AUTHIKA_METRICS_BIND` | Unset | Loopback address, see [metrics](prometheus.md). |
 | `AUTHIKA_OTLP_ENDPOINT` | Unset | Loopback address, see [tracing](tracing.md). |
+| `AUTHIKA_PUBLIC_URL` | Unset | Origin of the [sign-in service](sign-in-service.md): `https://` and a host name, or `http://127.0.0.1:PORT` on one machine. |
+| `AUTHIKA_SIGNING_KEYS` | Unset | Absolute path of the directory with one key directory per realm. |
 | `AUTHIKA_TRACE_RATIO` | `0.01` | Share of new traces to sample, from 0 through 1. |
 
 The database URL may include credentials. Keep it out of command history,
@@ -21,8 +23,12 @@ checks URL structure only. It does not resolve hosts, authenticate, verify
 TLS connectivity or apply migrations. The health endpoint needs no database.
 Keep the loopback default unless you intend to expose the listener.
 
-The only accepted argument is `retention`, which runs
-[scheduled retention](privacy.md) once instead of starting the listener.
+Set `AUTHIKA_PUBLIC_URL` and `AUTHIKA_SIGNING_KEYS` together, with a database
+URL. Without them the server exposes only its health endpoints.
+
+The server accepts two arguments instead of starting the listener.
+`retention` runs [scheduled retention](privacy.md) once. `provision` creates
+[realms, applications and accounts](sign-in-service.md).
 
 ## Verification
 
@@ -52,8 +58,8 @@ The server closes a connection when complete request headers do not arrive
 within 30 seconds. Sending them slowly does not extend this deadline. It also
 applies to idle connections between requests, so keep the idle timeout of a
 proxy in front of the server below 30 seconds. A slow response is unaffected.
-No server route reads a request body. The first one that does needs its own
-deadline. The metrics listener and the examples have no header deadline. Run
+The [sign-in service](sign-in-service.md) requires a complete request body
+within 5 seconds. The metrics listener and the examples have no header deadline. Run
 `cargo test --locked -p authika-server listener::tests` to check this behavior.
 
 ## Shutdown and overload

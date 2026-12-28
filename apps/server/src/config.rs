@@ -1,10 +1,18 @@
 //! Startup validation. Errors identify the setting but never include its value.
-use std::{env, ffi::OsString, fmt, net::SocketAddr};
+use std::{env, ffi::OsString, fmt, net::SocketAddr, path::PathBuf};
 use url::Url;
 
 pub struct Config {
     pub bind: SocketAddr,
     pub database_url: Option<String>,
+    pub sign_in: Option<SignInSettings>,
+}
+
+/// Present only when the operator turned the sign-in service on.
+pub struct SignInSettings {
+    pub origin: String,
+    pub keys: PathBuf,
+    pub database_url: String,
 }
 
 impl fmt::Debug for Config {
@@ -15,16 +23,23 @@ impl fmt::Debug for Config {
                 "database_url",
                 &self.database_url.as_ref().map(|_| "[redacted]"),
             )
+            .field("sign_in", &self.sign_in.is_some())
             .finish()
     }
 }
 
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
-        Self::parse(
+        let mut config = Self::parse(
             env::var_os("AUTHIKA_BIND"),
             env::var_os("AUTHIKA_DATABASE_URL"),
-        )
+        )?;
+        config.sign_in = sign_in(
+            env::var_os("AUTHIKA_PUBLIC_URL"),
+            env::var_os("AUTHIKA_SIGNING_KEYS"),
+            config.database_url.as_deref(),
+        )?;
+        Ok(config)
     }
 
     fn parse(bind: Option<OsString>, database_url: Option<OsString>) -> Result<Self, &'static str> {
@@ -35,8 +50,53 @@ impl Config {
             .filter(|addr| addr.port() != 0)
             .ok_or("AUTHIKA_BIND must be an IP address with a nonzero port")?;
         let database_url = database_url.map(validate_database_url).transpose()?;
-        Ok(Self { bind, database_url })
+        Ok(Self {
+            bind,
+            database_url,
+            sign_in: None,
+        })
     }
+}
+
+fn sign_in(
+    origin: Option<OsString>,
+    keys: Option<OsString>,
+    database_url: Option<&str>,
+) -> Result<Option<SignInSettings>, &'static str> {
+    let (origin, keys) = match (origin, keys) {
+        (None, None) => return Ok(None),
+        (Some(origin), Some(keys)) => (origin, PathBuf::from(keys)),
+        _ => return Err("Set AUTHIKA_PUBLIC_URL and AUTHIKA_SIGNING_KEYS together"),
+    };
+    if !keys.is_absolute() {
+        return Err("AUTHIKA_SIGNING_KEYS must be an absolute path");
+    }
+    let database_url = database_url
+        .ok_or("AUTHIKA_DATABASE_URL is required for the sign-in service")?
+        .to_owned();
+    let origin = origin
+        .into_string()
+        .ok()
+        .filter(|raw| public_origin(raw))
+        .ok_or("AUTHIKA_PUBLIC_URL must be https://HOST or http://127.0.0.1:PORT without a path")?;
+    Ok(Some(SignInSettings {
+        origin,
+        keys,
+        database_url,
+    }))
+}
+
+/// Exactly the origin that browsers send. Plain HTTP is for one machine only.
+fn public_origin(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    let allowed = match url.scheme() {
+        "https" => url.domain().is_some(),
+        "http" => url.host_str() == Some("127.0.0.1"),
+        _ => false,
+    };
+    allowed && url.origin().ascii_serialization() == raw
 }
 
 fn validate_database_url(value: OsString) -> Result<String, &'static str> {
@@ -110,6 +170,47 @@ mod tests {
                     && !debug.contains("authika")
             );
         }
+    }
+
+    #[test]
+    fn sign_in_needs_every_setting_and_a_plain_origin() {
+        let load = |origin: Option<&str>, keys: Option<&str>, database: Option<&str>| {
+            sign_in(origin.map(Into::into), keys.map(Into::into), database)
+                .map(|settings| settings.map(|s| s.origin))
+        };
+        let (keys, database) = (Some("/keys"), Some("postgres://db/authika"));
+        assert_eq!(load(None, None, database), Ok(None));
+        for origin in [
+            "https://id.example.test",
+            "https://id.example.test:8443",
+            "http://127.0.0.1:8080",
+        ] {
+            assert_eq!(
+                load(Some(origin), keys, database),
+                Ok(Some(origin.to_owned()))
+            );
+        }
+        for origin in [
+            "",
+            "id.example.test",
+            "http://id.example.test",
+            "http://localhost:8080",
+            "https://id.example.test/",
+            "https://id.example.test/path",
+            "https://id.example.test:443",
+            "https://ID.example.test",
+            "https://user@id.example.test",
+            "https://id.example.test?private",
+            "https://192.0.2.1",
+        ] {
+            let error = load(Some(origin), keys, database).unwrap_err();
+            assert!(error.contains("AUTHIKA_PUBLIC_URL") && !error.contains("private"));
+        }
+        let origin = Some("https://id.example.test");
+        assert!(load(origin, None, database).is_err());
+        assert!(load(None, keys, database).is_err());
+        assert!(load(origin, Some("keys"), database).is_err());
+        assert!(load(origin, keys, None).is_err());
     }
 
     #[test]

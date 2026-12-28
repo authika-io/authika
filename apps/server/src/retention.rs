@@ -76,6 +76,7 @@ mod tests {
         let settings = Config {
             bind: "127.0.0.1:8080".parse().unwrap(),
             database_url: None,
+            sign_in: None,
         };
         assert!(run(settings)
             .await
