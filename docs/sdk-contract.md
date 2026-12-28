@@ -192,6 +192,23 @@ missing, malformed or inactive token and a missing scope mean `denied`.
   the second attempt is at most one second and doubles before the third.
 - Report a stable error code without the request, response or credential.
 
+## Features of the backend SDKs
+
+All six check sign-ins and sessions, handle whole sign-ins, get and inspect machine tokens
+and manage users and clients with typed records. All have pinned keys, a time limit
+for the whole request, a configurable admin retry delay and a public contract
+version. They differ only here:
+
+| | Node | Python | Go | PHP | Java | Rust |
+|---|---|---|---|---|---|---|
+| Without blocking | yes | asyncio | goroutines | no | virtual threads | Tokio |
+| Caller can stop waiting | `AbortSignal`, for checks and administration | asyncio | context | no | no | drop the future |
+| Web frameworks | Express, Fastify | FastAPI, Django | `net/http` | Symfony, Laravel | Spring Boot | axum |
+
+PHP handles one request per process, so the first two rows do not apply. Nobody has asked
+for cancellation in Java yet. The Symfony bundle and the Spring Boot starter configure
+the client and leave the routes to the application.
+
 ## Checks
 
 The offline checks need Python 3.12. The live checks start their own servers
