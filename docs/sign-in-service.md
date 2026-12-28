@@ -6,13 +6,33 @@ server. It is built in three steps so that each one can be reviewed.
 
 | Step | Content | State |
 |---|---|---|
-| 1 | [Migration 0006](../migrations/0006_sign_in.sql) and the [storage adapter](../crates/iam-core/src/postgres/sign_in.rs) | Built, not exposed |
-| 2 | Hosted sign-in page and OpenID Connect endpoints in the server | Planned |
+| 1 | [Migration 0006](../migrations/0006_sign_in.sql) and the [storage adapter](../crates/iam-core/src/postgres/sign_in.rs) | Built |
+| 2 | Hosted [sign-in page and OpenID Connect endpoints](../apps/server/src/oidc.rs) in the server | Built, off by default |
 | 3 | Clients with a secret, the open [conformance gaps](oidc-conformance.md) and login abuse tests | Planned |
 
 **Do not use it for real identities yet.** The code has had no independent
 security review, and no managed signer has been selected as
 [ADR 0004](adr/0004-keys-and-extensions.md) requires.
+
+## Try it
+
+You need a database with all [migrations](migrations.md), verified TLS and the
+[application role](production.md). Create one directory per realm with an RSA
+key, then a realm, an application and an account. The password is read from
+standard input and needs at least 15 characters.
+
+```sh
+mkdir -p /srv/authika-keys/demo
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /srv/authika-keys/demo/active.pem
+authika-server provision realm demo
+authika-server provision client demo web http://127.0.0.1:3000/callback
+authika-server provision password demo alice
+AUTHIKA_PUBLIC_URL=http://127.0.0.1:8080 AUTHIKA_SIGNING_KEYS=/srv/authika-keys authika-server
+```
+
+The issuer is then `http://127.0.0.1:8080/realms/demo`. Both settings are
+described in the [configuration](configuration.md). Without them no route
+below exists.
 
 ## Flow
 
@@ -28,6 +48,42 @@ security review, and no managed signer has been selected as
 
 A second application in the same browser skips step 3 while the browser
 session lasts.
+
+## Endpoints
+
+All paths start with `/realms/{realm}`. An unknown or disabled realm answers 404.
+
+| Path | Use |
+|---|---|
+| `/.well-known/openid-configuration`, `/keys` | Metadata and public keys, cached for five minutes |
+| `/authorize` | Starts sign-in, with GET or POST |
+| `/sign-in` | Receives the form of the hosted page |
+| `/token` | Exchanges a code or a refresh token |
+| `/userinfo` | Subject, plus `preferred_username` with the `profile` scope |
+| `/revoke` | Ends the client session of a token |
+| `/logout` | Asks, then ends the browser session |
+
+- Only an exact registered client and callback ever receive a redirect.
+- `prompt=none`, `prompt=login` and `max_age` are supported. Unknown
+  parameters and scopes are ignored. State and nonce are optional, PKCE is not.
+- Every form carries a proof bound to a cookie. A foreign `Origin` is refused.
+- Pages run no scripts, load nothing and cannot be framed.
+- Cookies are `HttpOnly`, `SameSite=Lax` and, over HTTPS, `Secure` with the
+  `__Host-` prefix.
+- Scripts from any origin may call the API endpoints, never the pages.
+- A request body must arrive within 5 seconds and fit in 16 KiB.
+
+## Signing keys
+
+Each realm directory holds `active.pem`, which signs, and optionally
+`next.pem` and `previous.pem`, which are only published. Keys are PKCS#8 RSA.
+To rotate, publish the new key as `next.pem`, restart and wait five minutes.
+Then rename `active.pem` to `previous.pem` and `next.pem` to `active.pem` and
+restart. Remove the previous key after ten minutes. The server refuses to
+start when two realms share a key.
+
+Files are a stand-in. A stolen key file lets its holder sign ID tokens, so a
+managed signer stays a condition for production.
 
 ## Storage
 
@@ -73,7 +129,22 @@ Argon2id work and get the same answer as a wrong password.
 - At most two password checks run at once per process. Others wait up to
   three seconds, then fail as unavailable.
 
+## Known limits
+
+- Clients cannot hold a secret, and `/logout` does not return to the application.
+- There is no second factor, recovery or self-registration.
+- Passwords are not compared with a list of breached ones.
+- Accounts and applications can only be created with the command above. It has
+  no audit trail.
+
 ## Verification
+
+`python3 -B tests/sign_in.py` starts PostgreSQL with verified TLS, the
+application role and the real server. It covers the flow, forged and stale
+forms, uniform failures, token rules, realm separation, slow bodies, key
+rotation, an outage and the privacy of the log. Build the server first and
+install the [pinned packages](../tests/sdk-requirements.txt).
+
 
 Apply all migrations to a disposable PostgreSQL 17 on 127.0.0.1, set
 `AUTHIKA_TEST_DATABASE_URL` and run

@@ -1,6 +1,6 @@
 # Roadmap
 All milestones are proposed, not delivery commitments. "Implemented" means tested
-with synthetic data. The health server does not expose these features. Security and tests start at M0.
+with synthetic data. The server exposes only the [sign-in service](docs/sign-in-service.md), off by default. Security and tests start at M0.
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -26,6 +26,6 @@ and refresh tokens and that logged-out tokens stop working.
 
 The [account exercise](docs/accounts.md) checks registration, activation,
 credential upgrades and recovery against disposable PostgreSQL. It runs
-separately from the in-memory issuer. The health server does not expose
+separately from the in-memory issuer. The server does not expose
 these demo paths. [Human security review](docs/security/release-review.md)
 remains a prerequisite for live use.

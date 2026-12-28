@@ -1,0 +1,132 @@
+//! `authika-server provision` creates realms, public clients and accounts.
+//! For operators with the application's database role. There is no admin API yet.
+use crate::config::Config;
+use iam_core::{
+    organization::RealmUser,
+    password_policy::Screening,
+    postgres::{
+        clients::PublicClient,
+        sign_in::{Failure, SignIn},
+        RealmRepository, RepositoryError,
+    },
+    realm::RealmSlug,
+};
+use std::io::{BufRead, Read};
+use uuid::Uuid;
+
+const USAGE: &str = "Expected provision realm SLUG, provision client SLUG CLIENT CALLBACK \
+                     or provision password SLUG LOGIN with the password on standard input";
+const MINIMUM: usize = 15;
+
+fn stored(error: RepositoryError) -> &'static str {
+    match error {
+        RepositoryError::Conflict => "It already exists",
+        RepositoryError::InvalidRegistration | RepositoryError::InvalidId => {
+            "The database rejected an identifier or callback"
+        }
+        RepositoryError::Unavailable => "The realm is missing or disabled",
+        RepositoryError::Internal => "The database is unavailable or not migrated",
+    }
+}
+
+/// Catches keyboard mashing only. There is no breached password list yet.
+fn screen(password: &str) -> Screening {
+    let distinct: std::collections::HashSet<char> = password.chars().collect();
+    if distinct.len() < 6 {
+        Screening::Blocked
+    } else {
+        Screening::Clear
+    }
+}
+
+/// One line, so that the password never appears in the process list.
+fn read_password() -> Result<String, &'static str> {
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .take(2048)
+        .read_line(&mut line)
+        .map_err(|_| "Could not read the password")?;
+    let end = line.trim_end_matches(['\r', '\n']).len();
+    line.truncate(end);
+    Ok(line)
+}
+
+pub async fn run(settings: Config, arguments: &[String]) -> Result<(), &'static str> {
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let (kind, slug) = match arguments[..] {
+        [kind @ "realm", slug] | [kind @ "client", slug, _, _] | [kind @ "password", slug, _] => {
+            (kind, slug)
+        }
+        _ => return Err(USAGE),
+    };
+    let slug = RealmSlug::parse(slug).map_err(|_| "Invalid realm name")?;
+    let url = settings
+        .database_url
+        .ok_or("AUTHIKA_DATABASE_URL is required for provisioning")?;
+    let options = url
+        .parse()
+        .map_err(|_| "AUTHIKA_DATABASE_URL is not usable")?;
+    let repository = RealmRepository::connect(options).await.map_err(stored)?;
+    if kind == "realm" {
+        repository
+            .create(Uuid::new_v4(), &slug)
+            .await
+            .map_err(stored)?;
+        println!("Created");
+        return Ok(());
+    }
+    let scope = repository
+        .public_route(&slug)
+        .await
+        .map_err(stored)?
+        .ok_or("The realm is missing or disabled")?;
+    let service = SignIn {
+        repository: &repository,
+        scope,
+    };
+    if kind == "client" {
+        let client =
+            PublicClient::parse(service.realm(), "public", arguments[2]).map_err(stored)?;
+        repository
+            .register_client(scope, client, arguments[3])
+            .await
+            .map_err(stored)?;
+        println!("Created");
+        return Ok(());
+    }
+    let login = arguments[2];
+    let password = read_password()?;
+    if password.to_lowercase().contains(login) {
+        return Err("The password must not contain the login name");
+    }
+    let known = service
+        .account(login)
+        .await
+        .map_err(|_| "The database is unavailable or not migrated")?;
+    let user = match known {
+        Some(user) => user,
+        None => {
+            let user = RealmUser {
+                realm: service.realm(),
+                user: Uuid::new_v4(),
+            };
+            repository
+                .create_user(scope, user, login)
+                .await
+                .map_err(stored)?;
+            user
+        }
+    };
+    service
+        .set_password(user, MINIMUM, password, screen)
+        .await
+        .map_err(|failure| match failure {
+            Failure::Denied => {
+                "The password was refused. Use 15 to 256 characters that this account has not used recently"
+            }
+            Failure::Unavailable => "The database is unavailable",
+        })?;
+    println!("Password set. Earlier sessions of this account have ended");
+    Ok(())
+}

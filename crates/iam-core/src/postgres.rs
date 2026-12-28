@@ -212,6 +212,14 @@ impl RealmRepository {
         Ok(Self { pool })
     }
 
+    /// Dial on first use, so that a server can start before its database.
+    pub fn connect_lazy(options: PgConnectOptions) -> Self {
+        let options = options.ssl_mode(PgSslMode::VerifyFull);
+        Self {
+            pool: PoolLimits::default().options().connect_lazy_with(options),
+        }
+    }
+
     /// Requires platform authorization at the calling application boundary.
     pub async fn create(&self, id: Uuid, slug: &RealmSlug) -> Result<RealmRecord, RepositoryError> {
         if id.is_nil() {

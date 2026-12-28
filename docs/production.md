@@ -1,7 +1,7 @@
 # Production deployment guide (#300)
 
-**Do not run Authika in production yet.** The server exposes health checks and
-no login. This guide prepares and tests the surrounding setup. The
+**Do not run Authika in production yet.** The [sign-in service](sign-in-service.md)
+is off by default and has had no independent review. This guide prepares and tests the surrounding setup. The
 [release gates](security/release-review.md) must pass first.
 
 ## Before you start
@@ -80,4 +80,4 @@ removes them. It checks these results.
 ## Remaining work
 
 High availability, proxy configuration, platform manifests, alerting and a
-deployment with the login service need separate evidence.
+deployment with the sign-in service need separate evidence.

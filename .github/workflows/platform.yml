@@ -59,6 +59,11 @@ jobs:
       - run: python3 -B tests/grafana.py
       - run: python3 -B tests/grafana_live.py
       - run: python3 -B tests/server_live.py
+      - name: Sign-in through the real server
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sign-in"
+          "$RUNNER_TEMP/sign-in/bin/python" -m pip install --only-binary=:all: --require-hashes -r tests/sdk-requirements.txt
+          "$RUNNER_TEMP/sign-in/bin/python" -B tests/sign_in.py
 
   kubernetes:
     runs-on: ubuntu-latest
