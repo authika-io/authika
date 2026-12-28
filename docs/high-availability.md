@@ -2,9 +2,9 @@
 
 This page records the design, what the rehearsals prove and what still blocks
 production use. All rehearsals use synthetic data on one machine. The public
-server serves health endpoints only. The session, policy and cache paths run
-in the `replica` example, which exists for these rehearsals and must not be
-deployed.
+server is tested with its [sign-in service](sign-in-service.md). Further session,
+policy and cache paths run in the `replica` example, which exists for these
+rehearsals and must not be deployed.
 
 ## Design
 
@@ -25,7 +25,8 @@ The shared cache holds only policy values that can be read again.
 ## Consistency requirements
 
 - Session checks, refresh and revocation read the writable primary. A standby
-  may lag, so it never answers them and never reports ready.
+  may lag, so it never answers them and never reports ready. The server closes
+  every new connection that reaches one.
 - An acknowledged revocation holds on every replica from the next request on
   and survives a failover.
 - Uncertain answers refuse access. A caller must repeat a revocation that
@@ -43,6 +44,15 @@ The shared cache holds only policy values that can be read again.
 | Even load | 679, 677 and 677 requests over three replicas |
 | Refusal within two seconds when the database hangs | 4 refusals in 6.5 seconds |
 
+The real sign-in service on 2026-12-28, with two servers and six signed-in people:
+
+| Check | Result |
+|---|---|
+| Confirmed tokens still work, revoked ones stay refused | About 80 checked per run, none lost |
+| Used codes and refresh tokens stay used | Up to 40 of each tried, all refused |
+| Sign-in works again after the standby is promoted | 0.6 seconds |
+| Refusal while the database is silent | 5 seconds, longer than the session target above |
+
 The harness detected the loss and promoted at once. In production, detection
 and the decision to promote come on top.
 
@@ -55,7 +65,10 @@ random passwords and removes them afterwards.
 ```sh
 cargo build --locked -p authika-server --example replica
 python3 -B tests/rehearsal.py
+python3 -B tests/sign_in_failover.py
 ```
+
+The last one also needs the server binary and the packages of `tests/sign_in.py`.
 
 `Scaling` covers rolling restarts, distribution and concurrent updates.
 `Outages` covers a cache loss, a hanging database and a refused connection.
@@ -72,7 +85,7 @@ standby.
   two candidates.
 - Repository calls other than session checks and readiness do not yet discard
   a silent connection, see [pool budgets](postgres-pool.md).
-- The product has no public sign-in runtime, so no user traffic was tested.
+- Sign-in was tested with synthetic people on one machine, not with real traffic.
 - Backups and point-in-time recovery are separate, see
   [recovery](security/recovery.md). A replica is not a backup.
 - Locking, migration 0004 and the cache TLS setup need independent review.
