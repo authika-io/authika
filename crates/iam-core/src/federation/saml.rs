@@ -1,5 +1,8 @@
 //! SAML 2.0 service provider checks for the identity broker. A reviewed library
-//! must parse the XML and verify its signature. No XML is processed here.
+//! must parse the XML and verify its signature. The policy here never touches XML;
+//! [`verifier`] adapts the library to it.
+pub mod verifier;
+
 use super::dns_name;
 use crate::{
     broker::{Adapter, Metadata, Verified},
