@@ -685,6 +685,9 @@ mod tests {
     use super::*;
     use crate::realm::RealmSlug;
 
+    /// A sweep handles every assigned realm, including those of other tests.
+    static SWEEPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     struct Fixture {
         repo: RealmRepository,
         second: RealmRepository,
@@ -939,6 +942,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn scheduled_sweep_follows_assignments() {
+        let _alone = SWEEPS.lock().await;
         let f = fixture().await;
         let (repo, scope, machine) = (&f.repo, f.scope, Some(Uuid::new_v4()));
         for (operator, id) in [
@@ -998,6 +1002,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires migrated disposable PostgreSQL on 127.0.0.1"]
     async fn sweep_drains_mixed_session_backlogs() {
+        let _alone = SWEEPS.lock().await;
         let f = fixture().await;
         let (repo, scope) = (&f.repo, f.scope);
         repo.set_retention(scope, f.requests, 30, 1).await.unwrap();
