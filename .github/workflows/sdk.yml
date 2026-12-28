@@ -43,3 +43,4 @@ jobs:
           python -B tests/sdk_contract_live.py "$clients"
           python -B tests/sdk_cases.py "$clients"
           python -B tests/sdk_sign_in.py "$clients"
+          python -B tests/sdk_flow.py "$clients"

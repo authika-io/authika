@@ -1,4 +1,4 @@
-# API specifications and SDK contract (#156, #157, #158, #457, #458)
+# API specifications and SDK contract (#156, #157, #158, #457, #458, #459)
 
 Refs #7. The specifications cover the synthetic loopback services only. The
 sign-in rules also apply to the [sign-in service](sign-in-service.md). No API
@@ -72,7 +72,8 @@ JWT and a known `kid`. Issuer and nonce match exactly. The audience is the clien
 alone, as text or as a list with one entry. The subject is text of 1 to 256
 characters. The token is valid for at most 300 seconds, has not expired and was
 issued at most 60 seconds in the future, because clocks differ. The same limit
-applies to `nbf` when it is present. Ignore unknown claims. Never select an issuer or key source from a token.
+applies to `nbf` when it is present. Ignore unknown claims. Never select an issuer or
+key source from a token.
 
 **Session.** Send the access token to UserInfo only after the ID token passed. The
 subject must be the same. Ignore other fields. HTTP 401 and 403, and a 200 without
@@ -87,6 +88,45 @@ redirects, proxies or retries. Answers are at most 16 KiB.
 
 An emergency revocation can take up to 60 seconds to reach a verifier that
 sees no unknown key. Restart verifiers when that is too long.
+
+## Whole sign-ins
+
+Every backend SDK can also handle the redirect, the code exchange, refresh and
+sign-out. `tests/sdk_flow.py` checks these rules.
+
+**Configuration.** The redirect URI is HTTPS, or HTTP on `127.0.0.1` or `[::1]`,
+without user or fragment. The scope starts with `openid`. A client secret travels
+only in the HTTP Basic header. Without one, `client_id` is in the form.
+
+**Endpoints.** They come from the same discovery document and must lie below the
+issuer. A missing or foreign one means `unavailable` when it is needed.
+
+**Start.** Create a handle, state, nonce and PKCE verifier with 32 random bytes each.
+Store the last three under the handle for ten minutes and return the authorization
+address with an S256 challenge. The application ties the handle to the browser.
+
+**Store.** `take` returns and removes an entry in one atomic step. The store in memory
+holds 10000 entries and drops the oldest. PHP uses its session instead.
+
+**Finish.** Take the entry before any other check, so that every callback works at most
+once, also after a failure. `state`, `iss` and `code` must occur exactly once.
+Compare `state` in constant time and `iss` exactly. An `error` parameter means
+`denied`. Then exchange the code and apply all sign-in rules above.
+
+**Token answers.** They need the type `Bearer` and opaque access and refresh tokens.
+HTTP 400 and 401 mean `denied`, everything except 200 means `unavailable`. Send each
+exchange, refresh and revocation once, because a lost answer may have used up
+the code or token.
+
+**Refresh.** Simultaneous callers share one request. Any failure ends the local
+session, also when the issuer returns the same refresh token. Ignore a new ID token.
+
+**Sign-out.** End local access first, wait for a running refresh and then revoke
+the current refresh token. A second call does nothing. A separate address ends the
+browser session at the issuer.
+
+**Saved sessions.** They hold tokens in plain form, so the application protects
+them. Only one holder may refresh at a time.
 
 ## Admin clients
 
@@ -116,7 +156,8 @@ python -B tests/admin_api.py
 `tests/sdk_cases.py DIRECTORY` runs the shared cases against a fake issuer.
 `tests/sdk_sign_in.py DIRECTORY` uses every SDK with the real sign-in service: both
 realms, foreign tokens, a rotation with three keys, sign-out and an outage. It
-needs the programs of `tests/sign_in.py`. Add names such as `go rust` to check
+needs the programs of `tests/sign_in.py`. `tests/sdk_flow.py DIRECTORY` lets every
+SDK handle whole sign-ins at the synthetic issuer and at the sign-in service. Add names such as `go rust` to check
 only some SDKs.
 
 `tests/sdk_contract_live.py DIRECTORY` runs local SDK checkouts against a

@@ -54,6 +54,20 @@ def case_commands(root):
     return result
 
 
+def flow_commands(root):
+    """Map each SDK to the runner that handles whole sign-ins."""
+    result = {
+        "node": ["node", root / "node/flow-runner.mjs"],
+        "python": [sys.executable, "-B", root / "python/flow_runner.py"],
+        "go": [root / "go/flow"],
+        "php": ["php", root / "php/tests/flow-runner.php"],
+        "java": java_command(root) + ["io.authika.FlowRunner"],
+    }
+    if (root / "rust").exists():
+        result["rust"] = [root / "rust/target/debug/examples/flow"]
+    return result
+
+
 def rollover(sdks):
     with local_issuer("target/debug/examples/oidc", "--console",
                       stdin=subprocess.PIPE, stderr=subprocess.PIPE) as issuer:
