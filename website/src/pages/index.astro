@@ -1,0 +1,163 @@
+---
+import { Code } from "astro:components";
+import Base from "../layouts/Base.astro";
+import SignIn from "../components/SignIn.astro";
+import Shield from "../components/Shield.astro";
+import { features, states } from "../data/features.js";
+import { samples } from "../data/samples.js";
+
+const blob = "https://github.com/authika-io/authika/blob/main/";
+const limits = [
+  ["60 s", "A sign-in code works once, within a minute. A second use ends the session."],
+  ["5 min", "An access token expires quickly, and every refresh replaces it."],
+  ["10 tries", "That is the limit for one login name in five minutes. Then even the right password has to wait."],
+  ["0 scripts", "The sign-in page runs no scripts, loads nothing and cannot be framed."],
+];
+const skills = [
+  ["Try it locally", "Start the demo or the sign-in service and check that it works."],
+  ["Add sign-in", "Pick the SDK for your language and write a safe callback."],
+  ["Check an integration", "Find a reused nonce, a logged token or a missing check."],
+  ["Move from Keycloak", "Prepare and rehearse moving accounts."],
+  ["Operate", "Set up email, keys and monitoring, and diagnose errors."],
+];
+---
+<Base title="Authika: open-source sign-in you host yourself" description="Authika is an open-source identity server written in Rust. See how it signs people in, what works today and what is still being built.">
+  <section class="band hero">
+    <h1>Open-source <span class="whole">sign-in</span> you host yourself</h1>
+    <div>
+      <p>Authika is an identity server written in Rust. It signs people in to your apps, runs on your own machines and lets you read every rule it applies.</p>
+      <p class="actions"><a class="go" href="#try">Try it locally</a><a href="https://github.com/authika-io/authika/tree/main/docs">Read the docs</a></p>
+      <p class="alpha">Pre-alpha. Do not use it with real identities yet.</p>
+    </div>
+  </section>
+
+  <SignIn />
+
+  <section class="band limits" aria-labelledby="limits">
+    <h2 id="limits">Built to limit the damage</h2>
+    <dl>{limits.map(([figure, text]) => <div><dt>{figure}</dt><dd>{text}</dd></div>)}</dl>
+  </section>
+
+  <section class="band code" id="code">
+    <div class="intro">
+      <h2>Check a <span class="whole">sign-in</span> from your backend</h2>
+      <p>Six SDKs follow the same rules. Each checks the signature, the issuer, the audience and the nonce, then asks Authika whether the session is still alive.</p>
+      <p>They are pre-releases that you install from source, tested against the real sign-in service.</p>
+    </div>
+    <div class="tabs">
+      <div role="tablist" aria-label="Language">
+        {samples.map((s, i) => <button type="button" role="tab" id={`tab-${s.id}`} aria-controls={`code-${s.id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1}>{s.name}</button>)}
+      </div>
+      {samples.map((s, i) => (
+        <div role="tabpanel" id={`code-${s.id}`} aria-labelledby={`tab-${s.id}`} hidden={i !== 0}>
+          <Code code={s.code} lang={s.lang} theme="css-variables" />
+          <p><button type="button" class="copy">Copy</button><a href={`https://github.com/authika-io/${s.repo}`}>{s.name} SDK on GitHub</a></p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="band keycloak" id="keycloak">
+    <h2>Leave Keycloak without asking everyone for a new password</h2>
+    <ol>
+      <li><strong>Someone signs in to Authika</strong><span>with the password they have always used.</span></li>
+      <li><strong>Authika asks Keycloak once</strong><span>whether that password is correct.</span></li>
+      <li><strong>The account now lives in Authika</strong><span>with a new password hash. Keycloak is never asked about this person again.</span></li>
+    </ol>
+    <p>It is off by default and needs a dedicated security review before real use. No Keycloak version is certified yet. <a href={`${blob}docs/first-login.md`}>How the move works</a></p>
+  </section>
+
+  <section class="band features" id="features">
+    <h2>What works today, and what does not yet</h2>
+    <div class="columns">
+      {Object.entries(states).map(([id, state]) => (
+        <section class={id}>
+          <h3><Shield state={id} size={34} />{state.name}</h3>
+          <p>{state.text}</p>
+          <ul>{features.filter(f => f.state === id).map(f => <li><a href={blob + f.doc}>{f.name}</a><span>{f.text}</span></li>)}</ul>
+        </section>
+      ))}
+    </div>
+  </section>
+
+  <section class="band status" id="status">
+    <h2>What stands between this and version 1</h2>
+    <div>
+      <section><h3>Already public</h3>
+        <ul>
+          <li><a href={`${blob}docs/security/threat-model.md`}>Threat model</a> and the design decisions behind it</li>
+          <li><a href={`${blob}docs/testing.md`}>Tests</a> for attacks such as replay, forged forms and mixed-up realms</li>
+          <li><a href={`${blob}docs/release-evidence.md`}>Evidence</a> for each release condition, with what is missing</li>
+        </ul>
+      </section>
+      <section><h3>Still needed</h3>
+        <ul>
+          <li>An independent security review</li>
+          <li>A run of the official OpenID Connect conformance suite</li>
+          <li>Signing keys held in a managed signer, not in files</li>
+        </ul>
+      </section>
+    </div>
+  </section>
+
+  <section class="band skills" id="skills">
+    <div class="intro">
+      <h2>Teach your coding assistant the rules</h2>
+      <p>Five skills will show assistants such as Claude Code, Codex and Cursor how to use Authika without skipping a check. They are being written.</p>
+    </div>
+    <ul>{skills.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
+  </section>
+
+  <section class="band try" id="try">
+    <div class="intro">
+      <h2>Start it on your machine</h2>
+      <p>You need Git, Rust through rustup and a C compiler. A database is optional for this first step.</p>
+      <p>The last command answers <code>ok</code>. From there, <a href={`${blob}docs/sign-in-service.md#try-it`}>set up a realm and sign in</a>.</p>
+    </div>
+    <div class="terminal">
+      <pre tabindex="0"><code>git clone https://github.com/authika-io/authika
+cd authika
+cargo run --locked -p authika-server
+
+# In a second terminal
+curl --fail http://127.0.0.1:8080/health/live</code></pre>
+      <p><button type="button" class="copy">Copy</button></p>
+    </div>
+  </section>
+</Base>
+
+<script>
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  function select(tab: HTMLButtonElement, focus = false) {
+    for (const other of tabs) {
+      const chosen = other === tab;
+      other.setAttribute("aria-selected", String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      document.getElementById(other.getAttribute("aria-controls")!)!.hidden = !chosen;
+    }
+    if (focus) tab.focus();
+    try { localStorage.setItem("authika-language", tab.id); } catch {}
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => select(tab));
+    tab.addEventListener("keydown", event => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length], true);
+    });
+  });
+  try {
+    const saved = tabs.find(tab => tab.id === localStorage.getItem("authika-language"));
+    if (saved) select(saved);
+  } catch {}
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".copy")) {
+    button.addEventListener("click", async () => {
+      const text = button.closest("div")!.querySelector("pre")!.textContent!;
+      try { await navigator.clipboard.writeText(text); button.textContent = "Copied"; }
+      catch { button.textContent = "Select the text to copy"; }
+      setTimeout(() => { button.textContent = "Copy"; }, 2000);
+    });
+  }
+</script>

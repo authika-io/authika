@@ -1,0 +1,8 @@
+---
+// The logo's outline. The variants double as the site's status labels.
+const { state = "server", size = 24 } = Astro.props;
+---
+<svg class={`shield ${state}`} width={size} height={size} viewBox="0 0 128 128" aria-hidden="true">
+  <path d="M64 12 112 30V62C112 87 93 106 64 120 35 106 16 87 16 62V30Z" fill={state === "server" ? "currentColor" : "none"}
+    stroke="currentColor" stroke-width="10" stroke-linejoin="round" stroke-dasharray={state === "block" ? "17 13" : undefined} />
+</svg>

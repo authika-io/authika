@@ -1,0 +1,148 @@
+---
+// One sign-in, following the flow in docs/sign-in-service.md.
+const steps = [
+  ["Your app asks for a sign-in", "It sends the browser to Authika with a fresh challenge. Only the app holds the matching secret."],
+  ["Authika shows its own page", "The person types the password here. Your app never sees it."],
+  ["Authika checks the password", "Wrong passwords and unknown names get the same answer."],
+  ["A one-time code travels back", "The browser carries it to your app. It works once, within 60 seconds."],
+  ["Your app swaps it for tokens", "It adds the secret from step one, so a stolen code alone is worthless."],
+];
+---
+<section class="flow" id="sign-in" data-step="5" aria-label="How one sign-in works">
+  <div class="stage" aria-hidden="true">
+    <svg class="lanes" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <path d="M16.67 40H83.33M16.67 40V80Q16.67 88 20 88H80Q83.33 88 83.33 80V40" />
+    </svg>
+    <div class="station">
+      <div class="screen">
+        <i class="bar"></i>
+        <div class="view app"><b>Your app</b><span class="button">Sign in</span></div>
+        <div class="view form"><b>Sign in</b><span class="field name">alice</span><span class="field secret">•••••••</span><span class="button">Continue</span></div>
+        <div class="view hello"><b>Your app</b><span class="big">Hello, alice</span></div>
+      </div>
+      <span class="label">Browser</span>
+    </div>
+    <div class="station">
+      <svg class="guard" viewBox="0 0 128 128"><path class="body" d="M64 12 112 30V62C112 87 93 106 64 120 35 106 16 87 16 62V30Z" /><g class="key"><circle cx="64" cy="55" r="13" /><path d="M59 60H69L75 85H53Z" /></g></svg>
+      <span class="label">Authika</span>
+    </div>
+    <div class="station">
+      <svg class="rack" viewBox="0 0 128 128"><g><rect x="16" y="16" width="96" height="42" rx="8" /><rect x="16" y="70" width="96" height="42" rx="8" /></g><path d="M58 37H92M58 91H92" /><circle cx="36" cy="37" r="6" /><circle class="lamp" cx="36" cy="91" r="6" /></svg>
+      <span class="label">Your app</span>
+    </div>
+    <span class="chip"></span>
+  </div>
+  <div class="controls" hidden>
+    <button type="button" id="flow-play">Pause</button>
+    <button type="button" id="flow-back" aria-label="Previous step">Back</button>
+    <button type="button" id="flow-next" aria-label="Next step">Next</button>
+  </div>
+  <ol>
+    {steps.map(([name, text]) => <li><button type="button"><strong>{name}</strong><span>{text}</span></button></li>)}
+  </ol>
+</section>
+
+<script>
+  const root = document.querySelector<HTMLElement>("#sign-in")!;
+  const chip = root.querySelector<HTMLElement>(".chip")!;
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>("ol button")];
+  const play = root.querySelector<HTMLButtonElement>("#flow-play")!;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  type Point = [number, number];
+  const browser: Point = [16.67, 40], authika: Point = [50, 40], app: Point = [83.33, 40];
+  const under: Point[] = [[83.33, 88], [16.67, 88]];
+  // What moves in each step: label, route, and the point shown in still pictures.
+  const moves: [string, Point[], Point][][] = [
+    [["challenge", [app, ...under, browser], [50, 88]], ["challenge", [browser, authika], [33.3, 40]]],
+    [["sign-in page", [authika, browser], [33.3, 40]]],
+    [["password", [browser, authika], [33.3, 40]]],
+    [["code", [authika, browser], [33.3, 40]], ["code", [browser, ...[...under].reverse(), app], [50, 88]]],
+    [["code + secret", [app, authika], [66.7, 40]], ["tokens", [authika, app], [66.7, 40]]],
+  ];
+  let step = 5, playing = false, run = 0;
+
+  const at = ([x, y]: Point) => ({ left: `${x}%`, top: `${y}%` });
+  const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+  function show(next: number, half = 0) {
+    step = next;
+    root.dataset.step = String(next);
+    root.dataset.half = String(half);
+    buttons.forEach((button, i) => i === next - 1 ? button.setAttribute("aria-current", "step") : button.removeAttribute("aria-current"));
+  }
+
+  function label() {
+    play.textContent = playing ? "Pause" : step === 5 ? "Play again" : "Play";
+  }
+
+  // Plays one step. A newer call changes `run`, which ends the older one.
+  async function perform(next: number) {
+    const mine = ++run;
+    chip.getAnimations().forEach(animation => animation.cancel());
+    show(next);
+    const list = moves[next - 1];
+    if (still.matches) {
+      const [text, , point] = list[list.length - 1];
+      chip.textContent = text;
+      Object.assign(chip.style, at(point), { opacity: "1" });
+      show(next, list.length);
+      return true;
+    }
+    chip.style.opacity = "0";
+    await wait(350);
+    for (const [index, [text, route]] of list.entries()) {
+      if (mine !== run) return false;
+      chip.textContent = text;
+      const length = route.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - route[i][0], (y - route[i][1]) / 2), 0);
+      const frames = route.map((point, i) => ({ ...at(point), opacity: i === 0 || i === route.length - 1 ? 0 : 1 })) as Keyframe[];
+      // Fade near the ends, so the message seems to leave and enter a station.
+      const [first, second] = route, last = route[route.length - 1], before = route[route.length - 2];
+      const mix = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      frames.splice(1, 0, { ...at(mix(first, second, 0.25)), opacity: 1 });
+      frames.splice(-1, 0, { ...at(mix(last, before, 0.25)), opacity: 1 });
+      try {
+        await chip.animate(frames, { duration: 900 + length * 13, easing: "ease-in-out" }).finished;
+      } catch { return false; }
+      if (mine !== run) return false;
+      show(next, index + 1);
+    }
+    return true;
+  }
+
+  async function loop(from: number) {
+    playing = true;
+    label();
+    for (let next = from; next <= 5 && playing; next++) {
+      if (!await perform(next)) return;
+      const mine = run;
+      await wait(1500);
+      if (mine !== run) return;
+    }
+    playing = false;
+    label();
+  }
+
+  function pick(next: number) {
+    playing = false;
+    void perform(next);
+    label();
+  }
+
+  buttons.forEach((button, i) => button.addEventListener("click", () => pick(i + 1)));
+  root.querySelector("#flow-back")!.addEventListener("click", () => pick(Math.max(1, step - 1)));
+  root.querySelector("#flow-next")!.addEventListener("click", () => pick(step % 5 + 1));
+  play.addEventListener("click", () => {
+    if (playing) { playing = false; run++; chip.getAnimations().forEach(a => a.cancel()); label(); }
+    else void loop(step === 5 ? 1 : step);
+  });
+  root.querySelector<HTMLElement>(".controls")!.hidden = false;
+  if (still.matches) { play.hidden = true; pick(1); }
+  else {
+    const seen = new IntersectionObserver(entries => {
+      if (!entries[0].isIntersecting) return;
+      seen.disconnect();
+      void loop(1);
+    }, { threshold: 0.3 });
+    seen.observe(root.querySelector(".stage")!);
+  }
+</script>

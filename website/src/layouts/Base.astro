@@ -1,0 +1,40 @@
+---
+import "@fontsource-variable/schibsted-grotesk";
+import "@fontsource/ibm-plex-mono/400.css";
+import "../site.css";
+const { title, description } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const repo = "https://github.com/authika-io/authika";
+const nav = [["Features", "#features"], ["Add it to your app", "#code"], ["Leave Keycloak", "#keycloak"], ["Status", "#status"], ["Skills", "#skills"]];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={`${base}/icon.svg`} />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="band top">
+      <a class="brand" href="#main">
+        <svg width="30" height="30" viewBox="0 0 128 128" aria-hidden="true"><path d="M64 12 112 30V62C112 87 93 106 64 120 35 106 16 87 16 62V30Z" fill="none" stroke="currentColor" stroke-width="10" stroke-linejoin="round" /><circle cx="64" cy="55" r="13" fill="currentColor" /><path d="M59 60H69L75 85H53Z" fill="currentColor" /></svg>
+        <span>Authika</span>
+      </a>
+      <nav aria-label="Main">{nav.map(([name, href]) => <a href={href}>{name}</a>)}</nav>
+      <a class="source" href={repo}>GitHub</a>
+    </header>
+    <main id="main"><slot /></main>
+    <footer class="band foot">
+      <p><strong>Authika</strong> is open source under the Apache 2.0 license.<br />Pre-alpha. Do not use it with real identities yet.</p>
+      <ul>
+        <li><a href={`${repo}/blob/main/ROADMAP.md`}>Roadmap</a></li>
+        <li><a href={`${repo}/blob/main/CONTRIBUTING.md`}>Contribute</a></li>
+        <li><a href={`${repo}/blob/main/SECURITY.md`}>Report a vulnerability</a></li>
+        <li><a href={`${repo}/blob/main/GOVERNANCE.md`}>Governance</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>
